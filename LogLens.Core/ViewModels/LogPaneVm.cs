@@ -120,6 +120,16 @@ public abstract class LogPaneVm : ObservableObject, IDisposable
     /// <summary>False for panes that aggregate several files, like the merged timeline.</summary>
     public virtual bool SupportsOpenInEditor => false;
 
+    /// <summary>
+    /// True for a read-only archived file. The shells use it to offer "close" on a
+    /// tab that is not one of the view's saved sources, and to hide the controls
+    /// that only mean something for a file still being written.
+    /// </summary>
+    public virtual bool IsArchive => false;
+
+    /// <summary>True for a live file tab, whose archives the shell can list and search.</summary>
+    public virtual bool SupportsArchives => false;
+
     public string? Status { get => _status; protected set => Set(ref _status, value); }
     public string? FilterError { get => _filterError; private set => Set(ref _filterError, value); }
     public bool HasError => !string.IsNullOrEmpty(Status);
@@ -238,7 +248,7 @@ public abstract class LogPaneVm : ObservableObject, IDisposable
     public int InfoCount { get; private set; }
     public int DebugCount { get; private set; }
 
-    public string CountsSummary =>
+    public virtual string CountsSummary =>
         $"{TotalLines:N0} lines"
         + (_matcher.Active || _severityMask != SeverityClasses.All ? $" · {ShownLines:N0} shown" : "");
 

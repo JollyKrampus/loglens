@@ -253,8 +253,48 @@ public sealed class ViewVm : ObservableObject, IDisposable
         }
     }
 
+    // ---- archives ----------------------------------------------------------------
+
+    /// <summary>
+    /// Opens an archived file as a read-only tab — or, if it is already open here,
+    /// goes back to that tab — and optionally lands on a line, which is how a
+    /// search hit is followed.
+    ///
+    /// The tab joins <see cref="Tabs"/> only. It is not a source: not saved, not
+    /// merged, not counted in the sidebar badge, never alerted on or recorded as an
+    /// issue. See <see cref="ArchiveTab"/> for why.
+    /// </summary>
+    public ArchiveTab OpenArchive(string path, long? lineNumber = null)
+    {
+        foreach (var t in Tabs)
+        {
+            if (t is ArchiveTab open && string.Equals(open.FilePath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                SelectedTab = open;
+                if (lineNumber is { } n) open.ShowLine(n);
+                return open;
+            }
+        }
+
+        var tab = new ArchiveTab(path, _settings, _ui) { NotifyUser = m => NotifyUser?.Invoke(m) };
+        Tabs.Add(tab);
+        SelectedTab = tab;
+        tab.Start(BuildRules(), lineNumber);
+        return tab;
+    }
+
     public void RemoveTab(LogPaneVm tab)
     {
+        if (tab is ArchiveTab archive)
+        {
+            // Nothing else knows about an archive tab, so nothing else needs telling.
+            bool wasSelected = ReferenceEquals(SelectedTab, archive);
+            Tabs.Remove(archive);
+            archive.Dispose();
+            if (wasSelected) SelectedTab = Tabs.FirstOrDefault();
+            return;
+        }
+
         if (tab is not LogTab file) return;   // the merged tab is removed via its setting
 
         Def.Sources.Remove(file.Source);

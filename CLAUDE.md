@@ -32,16 +32,20 @@ LogLens.Core/          net10.0, NO UI framework. Models, services, view-models.
   Services/            LogTailer, TimestampParser, RuleSet, SeverityFilter,
                        WorkspaceStore, IssueStore/IssueRecorder/SignatureBuilder,
                        JiraTemplate, RulePresets, PathResolver, UpdateService,
-                       AlertPolicy (when to alert), LineFinder (find-in-tab)
+                       AlertPolicy (when to alert), LineFinder (find-in-tab),
+                       ArchiveLocator (which files are a log's archives),
+                       ArchiveReader (streamed search / line window)
   ViewModels/          MainVm owns ViewVm owns panes; LogPaneVm (abstract) is
-                       subclassed by LogTab (one file) and MergedTab (one view)
+                       subclassed by LogTab (one file), MergedTab (one view) and
+                       ArchiveTab (one archived file, read-only, not a source);
+                       ArchiveBrowserVm is the Archives window minus the window
   IUiThread.cs         the only UI-framework dependency, as an interface
   BulkObservableCollection.cs, ObservableObject.cs
 
 LogLens/               net10.0-windows, WPF + WinForms. The flagship app.
   MainWindow.xaml(.cs) the shell: menus, sidebar, tabs, status bar, update handoff
   Controls/LogPane     the virtualized log list (both file tabs and merged use it)
-  Dialogs/             Settings, Rules, Issues, Alerts, ViewEdit, Update, Prompt
+  Dialogs/             Settings, Rules, Issues, Alerts, Archives, ViewEdit, Update, Prompt
   Services/            Windows-only: AlertService (delivery: tray balloon + taskbar
                        flash; the decision is Core's AlertPolicy), SoundLibrary,
                        ShellOpen (editor / File Explorer)
@@ -156,6 +160,7 @@ Sections it covers — add to the matching one rather than starting a new patter
 | Continuation semantics | the settled-verdict gate |
 | Self-update | version/checksum parsing, local-server download + verify (mismatch and missing checksum refused), the rename swap, leftover cleanup, predecessor wait |
 | Tailer | CRLF and UTF-8 across the 64 KB read boundary, partial-line hold-back, truncate-and-rewrite, wildcard roll-over, rename-rotation |
+| Archives | `ArchiveLocator` discovery and each naming shape pinned, streamed search and line numbers across CRLF / bare CR, the line window, a real `ArchiveTab` in a real `ViewVm` (stays out of badge, alerts, issues, merge, sources), `ArchiveBrowserVm`, the `ArchivePath` round-trip |
 | Issue signatures / database / migration | each mask pinned, grouping stability, upsert, per-application filter, v1→v2 schema move |
 
 Helpers: `Expect(ruleSet, line, expectedSeverity, description)`,
@@ -283,6 +288,35 @@ a manual dispatch from a branch called `version-bump` would otherwise stamp
   same lines and would double every count.
 - The severity-chip carry is keyed by `SourceIndex` (`SeverityCarryMap`): a single
   carry would attach file A's stack trace to file B's interleaved INFO line.
+
+### Archives
+
+- **An archive tab is not a `LogTab`, on purpose.** `ViewVm.FileTabs` is
+  `Tabs.OfType<LogTab>()`, and everything about a log that is happening *now* hangs
+  off it: the sidebar badge, alerts, `LinesIngested` (the issue database), the
+  merged timeline, `Def.Sources` (what gets saved). `ArchiveTab` derives from
+  `LogPaneVm` directly so it is in `Tabs` and in none of those. Making it a `LogTab`
+  "to reuse the ingest" would ring the bell for last month's errors and recount
+  them as new occurrences of stored issues.
+- **Archives cost nothing until asked for.** No listing, opening or watching at
+  startup or on a poll tick — `ArchiveLocator.Find` runs when the Archives window
+  opens, `ArchiveReader` when a file is opened or searched, both off the UI thread.
+  Do not add an archive count to a tab header or a background index: listing a
+  folder on an SMB share is slow, and that is exactly where prod logs live.
+- **Streamed, never loaded.** Search keeps only hits (capped at
+  `ArchiveBrowserVm.MaxHits`); a tab keeps one window of at most `MaxLines`. The
+  200k cap is what keeps the app light and archives do not get to break it.
+- **One line splitter.** Search and the tab both read through
+  `ArchiveReader.ReadLines`, so a hit's line number is the tab's line number. A
+  second splitter would disagree about a bare `\r` and "open at this hit" would
+  land a line off.
+- **`ArchiveLocator.IsArchiveName` is strict by design** — base name, then only
+  digits and punctuation. A looser prefix match lists `app-errors.1.log` under
+  `app.log` and attributes its hits to the wrong application, silently. Names it
+  rejects are what `LogSource.ArchivePath` (the explicit location) is for.
+- Classification stays on the UI thread (`ArchiveTab.Ingest`), like every pane:
+  `HighlightRule.Matches` raises `CompileError` change notifications the rules
+  dialog binds to. Only the file read is off-thread.
 
 ### Workspace format — a compatibility contract
 

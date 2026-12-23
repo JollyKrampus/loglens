@@ -1,0 +1,94 @@
+<Window x:Class="LogLens.Dialogs.ArchivesWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="{Binding Title}" Height="640" Width="1180" MinHeight="360" MinWidth="760"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        Background="{DynamicResource App.Bg}">
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TextBlock Grid.Row="0" Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,0,0,10"
+                   Text="Archived files open as read-only tabs in the current view: double-click a file to open its end, or a search hit to open at that line. Archives are read only when you ask — never while tailing — and never count towards alerts, issues or the merged timeline." />
+
+        <!-- archive location: blank is automatic -->
+        <DockPanel Grid.Row="1" Margin="0,0,0,10">
+            <TextBlock DockPanel.Dock="Left" Text="Archive location" Style="{StaticResource Dim}" Margin="0,0,8,0" />
+            <Button DockPanel.Dock="Right" Content="Refresh" Margin="6,0,0,0" Click="Refresh_Click"
+                    ToolTip="Apply the location and list the archives again." />
+            <TextBox x:Name="LocationBox" FontFamily="Consolas" KeyDown="LocationBox_KeyDown"
+                     ToolTip="Leave blank to find archives automatically: numbered files beside the log, and its sub-folders. Otherwise a folder, or a path whose file name may contain * or ? — for example  archive\app.*.log . Relative paths start at the log's own folder." />
+        </DockPanel>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="380" MinWidth="240" />
+                <ColumnDefinition Width="4" />
+                <ColumnDefinition Width="*" MinWidth="320" />
+            </Grid.ColumnDefinitions>
+
+            <!-- the files -->
+            <DockPanel Grid.Column="0" Margin="0,0,6,0">
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                    <Button DockPanel.Dock="Right" Content="Open selected" Margin="8,0,0,0"
+                            VerticalAlignment="Top" Click="OpenFile_Click" />
+                    <TextBlock Text="{Binding ListStatus}" Style="{StaticResource Dim}" TextWrapping="Wrap" />
+                </DockPanel>
+
+                <DataGrid x:Name="FileGrid" ItemsSource="{Binding Files}"
+                          AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                          IsReadOnly="True" SelectionMode="Extended" HeadersVisibility="Column"
+                          RowHeight="24" MouseDoubleClick="FileGrid_DoubleClick">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Archive" Width="*" Binding="{Binding Name}" />
+                        <DataGridTextColumn Header="Size" Width="70" Binding="{Binding SizeText}" />
+                        <DataGridTextColumn Header="Modified" Width="120"
+                                            Binding="{Binding LastWriteTime, StringFormat='yyyy-MM-dd HH:mm'}" />
+                    </DataGrid.Columns>
+                    <DataGrid.RowStyle>
+                        <Style TargetType="DataGridRow">
+                            <Setter Property="ToolTip" Value="{Binding Path}" />
+                        </Style>
+                    </DataGrid.RowStyle>
+                </DataGrid>
+            </DockPanel>
+
+            <GridSplitter Grid.Column="1" Width="4" HorizontalAlignment="Stretch" />
+
+            <!-- search across them -->
+            <DockPanel Grid.Column="2" Margin="6,0,0,0">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+                    <Button x:Name="SearchButton" DockPanel.Dock="Right" Content="Search" Width="80"
+                            Margin="6,0,0,0" Style="{StaticResource AccentButton}" Click="Search_Click" />
+                    <ToggleButton DockPanel.Dock="Right" Content="Aa" Margin="3,0,0,0" Padding="6,3"
+                                  IsChecked="{Binding MatchCase, Mode=TwoWay}" ToolTip="Match case" />
+                    <ToggleButton DockPanel.Dock="Right" Content=".*" Margin="6,0,0,0" Padding="6,3"
+                                  IsChecked="{Binding IsRegex, Mode=TwoWay}" ToolTip="Regular expression" />
+                    <TextBox x:Name="TermBox" KeyDown="TermBox_KeyDown"
+                             Text="{Binding Term, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="Searches every archive in the list, newest first — or only the selected ones when more than one is selected. Enter to search." />
+                </DockPanel>
+
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding SearchStatus}" Style="{StaticResource Dim}"
+                           TextWrapping="Wrap" Margin="0,6,0,0" />
+
+                <DataGrid x:Name="HitGrid" ItemsSource="{Binding Hits}"
+                          AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                          IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
+                          RowHeight="22" FontFamily="Consolas" FontSize="11.5"
+                          EnableRowVirtualization="True"
+                          MouseDoubleClick="HitGrid_DoubleClick" PreviewKeyDown="HitGrid_PreviewKeyDown">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Archive" Width="190" Binding="{Binding FileName}" />
+                        <DataGridTextColumn Header="Line" Width="80" Binding="{Binding LineNumber, StringFormat=N0}" />
+                        <DataGridTextColumn Header="Text" Width="*" Binding="{Binding Text}" />
+                    </DataGrid.Columns>
+                </DataGrid>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</Window>

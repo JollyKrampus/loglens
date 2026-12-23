@@ -63,6 +63,7 @@ public partial class MainWindow : Window
 
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Save, (_, __) => SaveWorkspace()));
         CommandBindings.Add(new CommandBinding(ApplicationCommands.Open, (_, __) => OpenWorkspace()));
+        CommandBindings.Add(new CommandBinding(ArchivesCommand, (_, __) => ShowArchives(Pane)));
 
         _alerts = new AlertService(_vm.Alerts);
         _alerts.AlertActivated += OnAlertActivated;
@@ -605,36 +606,84 @@ public partial class MainWindow : Window
 
     private void CloseTab_Click(object sender, RoutedEventArgs e)
     {
-        if (View is null || Tab is null) return;
+        if (View is null) return;
+
+        // An archive tab is not part of the workspace: closing it saves nothing.
+        if (Pane is ArchiveTab archive) { View.RemoveTab(archive); return; }
+
+        if (Tab is null) return;
         View.RemoveTab(Tab);
         _vm.Dirty = true;
     }
 
+    // ================= archives =================
+
+    /// <summary>Ctrl+Shift+F. A routed command so the key binding has something to name.</summary>
+    public static readonly RoutedUICommand ArchivesCommand =
+        new("Browse and search archives", nameof(ArchivesCommand), typeof(MainWindow));
+
+    private ArchivesWindow? _archives;
+
+    /// <summary>
+    /// Opens the Archives window for a file tab. One at a time, and non-modal: a hit
+    /// opens as a tab behind it while the result list stays where it is.
+    /// Called from the menu and from the pane's own Archives button.
+    /// </summary>
+    internal void ShowArchives(LogPaneVm? pane)
+    {
+        if (View is null || pane is not LogTab tab)
+        {
+            Notify(pane is MergedTab ? "The merged view spans several files — use a file tab"
+                 : pane is ArchiveTab ? "This tab is already an archive — open Archives from the live log's tab"
+                 : "No log file selected");
+            return;
+        }
+
+        _archives?.Close();
+
+        var browser = new ArchiveBrowserVm(View, tab, new WpfUiThread());
+        browser.SourceChanged += () => _vm.Dirty = true;
+
+        var window = new ArchivesWindow(browser) { Owner = this };
+        window.Closed += (_, __) => { if (ReferenceEquals(_archives, window)) _archives = null; };
+        _archives = window;
+        window.Show();
+    }
+
+    /// <summary>The pane's "Close archive" button. Only ever closes an archive tab.</summary>
+    internal void CloseArchiveTab(LogPaneVm? pane)
+    {
+        if (pane is ArchiveTab archive) _vm.Views.FirstOrDefault(v => v.Tabs.Contains(archive))?.RemoveTab(archive);
+    }
+
+    private void Archives_Click(object sender, RoutedEventArgs e) => ShowArchives(Pane);
+
     // Off the UI thread: resolving a wildcard and probing the file both hit the file
     // system, and an unreachable network share blocks for the full SMB timeout.
 
+    /// <summary>The selected pane when it is exactly one file: a live tab or an archive.</summary>
+    private LogPaneVm? SingleFilePane => Pane is LogTab or ArchiveTab ? Pane : null;
+
     private async void OpenCurrentInEditor_Click(object sender, RoutedEventArgs e)
     {
-        if (Tab is null)
+        if (SingleFilePane is not { } tab)
         {
             Notify(Pane is MergedTab ? "The merged view spans several files — use a file tab" : "No log file selected");
             return;
         }
 
-        var tab = Tab;
         var error = await Task.Run(() => ShellOpen.OpenInEditor(tab.ResolvedFilePath));
         Notify(error ?? "Opened in editor");
     }
 
     private async void RevealCurrentInExplorer_Click(object sender, RoutedEventArgs e)
     {
-        if (Tab is null)
+        if (SingleFilePane is not { } tab)
         {
             Notify(Pane is MergedTab ? "The merged view spans several files — use a file tab" : "No log file selected");
             return;
         }
 
-        var tab = Tab;
         var error = await Task.Run(() => ShellOpen.RevealInExplorer(tab.ResolvedFilePath));
         if (error is not null) Notify(error);
     }
@@ -642,7 +691,9 @@ public partial class MainWindow : Window
     private void ReloadAll_Click(object sender, RoutedEventArgs e)
     {
         if (View is null) return;
-        foreach (var t in View.Tabs) t.ReloadFromDisk();
+        // Not the archives: "reload" means "catch up with the file", and an archive
+        // has not moved. Re-reading several of them whole is a long wait for nothing.
+        foreach (var t in View.Tabs) if (!t.IsArchive) t.ReloadFromDisk();
         Notify("Reloading");
     }
 
@@ -708,6 +759,7 @@ public partial class MainWindow : Window
             Getting around
 
               Ctrl+F        Find in the current tab (Enter / Shift+Enter to step)
+              Ctrl+Shift+F  Browse and search the current log's archives
               Ctrl+S        Save the workspace
               Ctrl+O        Open a workspace
               Ctrl+C        Copy the selected lines
@@ -732,6 +784,12 @@ public partial class MainWindow : Window
 
               A path such as C:\logs\app-*.log tails whichever match was written
               most recently, and follows the roll to tomorrow's file on its own.
+
+            Archives
+
+              Files ▸ Browse and search archives lists the rolled-over files of
+              the current log — numbered files beside it and in its sub-folders —
+              and searches them all. A file or a hit opens as a read-only tab.
 
             Highlighting
 

@@ -28,6 +28,7 @@
                 <MenuItem Header="{x:Static local:ShellOpen.RevealCurrentMenuHeader}"
                           Click="RevealCurrent_Click" />
                 <MenuItem x:Name="FindMenuItem" Header="_Find in current tab…" Click="ShowFind_Click" />
+                <MenuItem Header="Browse and search arc_hives…" Click="Archives_Click" />
                 <Separator />
                 <MenuItem Header="_Close current tab" Click="CloseTab_Click" />
                 <Separator />
@@ -142,7 +143,8 @@
                                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal"
                                             Margin="6,4" Spacing="4">
                                     <ToggleButton Content="Follow" IsChecked="{Binding FollowTail, Mode=TwoWay}" />
-                                    <ToggleButton Content="Pause" IsChecked="{Binding Paused, Mode=TwoWay}" />
+                                    <ToggleButton Content="Pause" IsChecked="{Binding Paused, Mode=TwoWay}"
+                                                  IsVisible="{Binding !IsArchive}" />
                                     <Button Content="Clear" Click="Clear_Click" />
                                     <Button Content="Reload" Click="Reload_Click" />
                                     <Button Content="Editor" Click="PaneOpenInEditor_Click"
@@ -172,6 +174,12 @@
                                     <ToggleButton Content=".*" IsChecked="{Binding Filter.IsRegex, Mode=TwoWay}" Padding="6,3" />
                                     <Button Content="Find" Click="ShowFind_Click"
                                             ToolTip.Tip="Find in this tab (Cmd+F on macOS, Ctrl+F elsewhere)." />
+                                    <Button Content="Archives" Click="PaneArchives_Click"
+                                            IsVisible="{Binding SupportsArchives}"
+                                            ToolTip.Tip="List this log's archived files, open one, or search them all." />
+                                    <Button Content="Close archive" Click="PaneCloseArchive_Click"
+                                            IsVisible="{Binding IsArchive}"
+                                            ToolTip.Tip="Close this read-only archive tab. The file is untouched." />
                                 </StackPanel>
 
                                 <!-- counters -->

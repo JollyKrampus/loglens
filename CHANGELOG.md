@@ -7,6 +7,21 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
 ## Unreleased
 
 ### Added
+- **Archives: browse and search a log's rolled-over files.** The new **Archives**
+  button on every file tab (also Files ▸ Browse and search archives…,
+  `Ctrl+Shift+F` on Windows) lists that log's archived files — numbered files beside
+  it, and matching files up to two sub-folders down, such as `archive\app.2026-08-13.log`
+  — and searches across all of them, plain text or regex. Double-click a file to open
+  it as a read-only tab, or a search hit to open the archive at that line. Archive
+  tabs get the usual chips, filters, find and highlight rules, but never raise
+  alerts, count in the sidebar badge, feed the issue database or join the merged
+  timeline, and are not saved in the workspace. Nothing is read until you ask and
+  everything is streamed on a background thread, so tailing is unaffected and memory
+  stays flat; an archive bigger than **Max lines per tab** opens as a window of
+  lines, and says which. If your archives are named unusually or kept elsewhere, set
+  an **Archive location** (folder or wildcard) per tab — it is saved in the
+  workspace as a new optional field, which older versions ignore. Compressed
+  archives (`.zip`, `.gz`) are counted but not read. Both Windows and macOS.
 - **Find, editor/Finder and alerts on macOS.** The Mac app gains find-in-tab
   (`Cmd+F`; `Cmd+G` / `Shift+Cmd+G` or Enter / Shift+Enter to step), **Editor** and
   **Show in Finder** on the Files menu, the pane toolbar and the log's right-click

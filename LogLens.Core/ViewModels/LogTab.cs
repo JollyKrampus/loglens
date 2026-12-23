@@ -44,6 +44,7 @@ public sealed class LogTab : LogPaneVm
     /// <summary>Resolved fresh each time, so a wildcard tab opens today's file, not yesterday's.</summary>
     public override string? ResolvedFilePath => PathResolver.Resolve(Source.Path);
     public override bool SupportsOpenInEditor => true;
+    public override bool SupportsArchives => true;
 
     private bool _isPrimed;
 

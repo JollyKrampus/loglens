@@ -175,11 +175,12 @@ public partial class LogPane : UserControl
     /// The file these actions target: the tab's own file, or — on the merged
     /// timeline, which has no single file — the SELECTED LINE's source file.
     /// </summary>
-    private LogTab? ResolveTargetTab(out string? whyNot)
+    private LogPaneVm? ResolveTargetTab(out string? whyNot)
     {
         whyNot = null;
 
-        if (_tab is LogTab file) return file;
+        // An archive tab is one file too — the archived one.
+        if (_tab is LogTab or ArchiveTab) return _tab;
 
         if (_tab is MergedTab merged)
         {
@@ -227,6 +228,14 @@ public partial class LogPane : UserControl
         if (error is not null)
             MessageBox.Show(error, "LogLens", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
+
+    // The pane knows its tab but not the view it sits in; the window does.
+
+    private void Archives_Click(object sender, RoutedEventArgs e)
+        => (Window.GetWindow(this) as MainWindow)?.ShowArchives(_tab);
+
+    private void CloseArchive_Click(object sender, RoutedEventArgs e)
+        => (Window.GetWindow(this) as MainWindow)?.CloseArchiveTab(_tab);
 
     private void GoToSourceTab_Click(object sender, RoutedEventArgs e)
     {
