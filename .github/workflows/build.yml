@@ -231,7 +231,10 @@ jobs:
           # the manifests must describe exactly the file users download.
           $version = $env:GITHUB_REF_NAME.Substring(1)
           gh release download $env:GITHUB_REF_NAME -p SHA256SUMS.txt -D sums
-          $hash = ((Get-Content sums/SHA256SUMS.txt) -match 'LogLens\.exe$' -split '\s+')[0].ToLower()
+          # @(...) matters: the file has one line, Get-Content then returns a string
+          # rather than an array, and -match on a string answers True instead of
+          # returning the line - the "hash" became "true" and the job stopped here.
+          $hash = (@(Get-Content sums/SHA256SUMS.txt) -match 'LogLens\.exe$' -split '\s+')[0].ToLower()
           if ($hash -notmatch '^[0-9a-f]{64}$') { throw "No LogLens.exe hash in SHA256SUMS.txt" }
           "version=$version" >> $env:GITHUB_OUTPUT
           "hash=$hash" >> $env:GITHUB_OUTPUT
