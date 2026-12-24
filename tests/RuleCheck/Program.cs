@@ -253,6 +253,7 @@ internal static class Program
         CheckTailer();
         CheckArchives();
         CheckSignatures();
+        CheckTriage();
         CheckIssueStore();
 
         Console.WriteLine();
@@ -1252,6 +1253,67 @@ internal static class Program
     }
 
     // ================= issue grouping =================
+
+    /// <summary>
+    /// Triage. The thresholds are round numbers chosen once; these pin them, so a
+    /// change to one is a decision and not a side effect. The last block guards the
+    /// command line the assistant is started with - see TriageAssistant for why log
+    /// text must never be on it.
+    /// </summary>
+    private static void CheckTriage()
+    {
+        Console.WriteLine();
+        Console.WriteLine("== Triage ==");
+
+        var now = new DateTime(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+        LogIssue I(Severity sev, long count, double hoursSinceLast, double hoursSinceFirst = 240,
+                   string view = "Test", bool trace = false, string? ticket = null) => new()
+        {
+            Hash = "h", View = view, Severity = sev, Title = "t", Signature = "s", SampleLine = "line",
+            SampleDetail = trace ? "   at A.B()" : null, Count = count,
+            FirstSeenUtc = now.AddHours(-Math.Max(hoursSinceFirst, hoursSinceLast)), LastSeenUtc = now.AddHours(-hoursSinceLast),
+            Sources = "app.log", JiraKey = ticket
+        };
+        void Is(LogIssue issue, TriageVerdict expected, string what)
+        {
+            var got = IssueTriage.Assess(issue, now).Verdict;
+            Report(got == expected, what, $"expected {expected}, got {got}");
+        }
+
+        Is(I(Severity.Fatal, 1, 23), TriageVerdict.FixNow, "a fatal 23 hours ago is fix-now");
+        Is(I(Severity.Fatal, 1, 25), TriageVerdict.FileIssue, "a fatal 25 hours ago is a ticket");
+        Is(I(Severity.Error, 100, 1), TriageVerdict.FixNow, "100 occurrences of an active error is fix-now");
+        Is(I(Severity.Error, 99, 1), TriageVerdict.FileIssue, "99 spread over ten days is a ticket");
+        Is(I(Severity.Error, 30, 0.1, hoursSinceFirst: 2), TriageVerdict.FixNow, "30 in two hours is fix-now on rate alone");
+        Is(I(Severity.Error, 3, 1), TriageVerdict.FileIssue, "three occurrences is a ticket");
+        Is(I(Severity.Error, 2, 1), TriageVerdict.Watch, "two, with no trace, is watched");
+        Is(I(Severity.Error, 2, 1, trace: true), TriageVerdict.FileIssue, "two with a trace is a ticket");
+        Is(I(Severity.Warn, 999, 1), TriageVerdict.Watch, "999 warnings are watched");
+        Is(I(Severity.Warn, 1000, 1), TriageVerdict.FileIssue, "1000 warnings are a ticket");
+        Is(I(Severity.Error, 2, 31 * 24, hoursSinceFirst: 40 * 24), TriageVerdict.Ignore, "two errors, 31 days quiet, are ignored");
+        Is(I(Severity.Error, 2, 29 * 24, hoursSinceFirst: 40 * 24), TriageVerdict.Watch, "two errors, 29 days quiet, are still watched");
+        Is(I(Severity.Fatal, 1, 31 * 24, hoursSinceFirst: 40 * 24), TriageVerdict.Watch, "a fatal is never ignored for being old, only watched");
+        Is(I(Severity.Error, 3, 1, hoursSinceFirst: 5, view: "Production"), TriageVerdict.FixNow, "new and repeating in a production view is fix-now");
+        Is(I(Severity.Error, 3, 1, hoursSinceFirst: 5, view: "Test"), TriageVerdict.FileIssue, "the same in a test view is a ticket");
+        Is(I(Severity.Error, 500, 1, view: "dev-local"), TriageVerdict.FileIssue, "fix-now is a ticket in a development view");
+        Is(I(Severity.Error, 3, 1, ticket: "A-1"), TriageVerdict.Watch, "a ticketed issue is not filed twice");
+
+        Report(TriageAssistant.TryParseReply("VERDICT: fix-now\n- a\n- b", out var v1, out var r1) && v1 == TriageVerdict.FixNow && r1.Count == 2,
+            "a plain reply is read: verdict and two reasons", $"{v1}, {r1.Count} reason(s)");
+        Report(TriageAssistant.TryParseReply("Here you go:\n\n**VERDICT: File_Issue**\n\n* because", out var v2, out var r2) && v2 == TriageVerdict.FileIssue && r2.Count == 1,
+            "markdown, a preamble and a different spelling do not lose the verdict", $"{v2}, {r2.Count} reason(s)");
+        Report(!TriageAssistant.TryParseReply("It looks serious to me.", out _, out _), "a reply with no verdict is not guessed at", "");
+        Report(!TriageAssistant.TryParseReply("VERDICT: escalate", out _, out _), "a verdict outside the four is refused", "");
+
+        Report(TriageAssistant.IsSafeArgument(TriageAssistant.Instruction),
+            "the instruction on the assistant's command line has no shell characters", TriageAssistant.Instruction);
+        foreach (var bad in new[] { "a\"b", "100%", "a & b", "a | b", "a > b", "a ^ b", "wow!", "two\nlines" })
+            Report(!TriageAssistant.IsSafeArgument(bad), $"an argument containing {bad.Replace("\n", "\\n")} is refused", "");
+
+        Report(TriageAssistant.Normalise("Claude ") == "claude" && TriageAssistant.Normalise(null) == "auto" && TriageAssistant.Normalise("gemini") == "auto",
+            "an assistant setting is matched loosely, and an unknown one means automatic", "");
+        Report(new AppSettings().TriageAssistant == "auto", "a workspace without the setting gets automatic", "");
+    }
 
     private static void CheckSignatures()
     {

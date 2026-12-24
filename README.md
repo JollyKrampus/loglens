@@ -463,6 +463,74 @@ first open: every row keeps its count, Jira key, notes and ignore flag. A row th
 had genuinely mixed views keeps its combined label (e.g. `Prod,Test`) as a legacy
 entry, and everything recorded from then on is scoped properly.
 
+### Triage: what to do about each one
+
+Every row in the Issues window carries a verdict — **Fix now**, **File an issue**,
+**Watch** or **Ignore** — and a ✨ button.
+
+The verdict in the grid is LogLens's own, from fixed rules over what the database
+already holds: impact (severity, and whether the view's name says production) times
+urgency (is it still happening, and how fast). A fatal in the last day is *fix now*;
+an error that repeats is a ticket; a single error with no stack trace is watched; a
+lone error nobody has seen for a month is ignored. The reasons are listed beside the
+verdict, so you can disagree with it.
+
+The **✨ Triage** button asks an AI assistant instead — **GitHub Copilot's CLI** or
+**Claude's CLI**, whichever is installed (Copilot first), or whichever you choose in
+`Tools ▸ Settings ▸ Triage assistant`. Its verdict and reasons replace the rules' in
+the panel, are saved with the issue as a note, and if it disagrees with the rules
+you are told both. Then one button does what the verdict calls for: **Ignore it**,
+**Copy Jira ticket**, or **Copy fix prompt** — a prompt carrying the stack trace,
+ready to paste to a coding agent in the repository that writes the log.
+
+What that does and does not mean:
+
+- LogLens itself still makes no network call and stores no token. It starts the
+  assistant's own command-line tool, which has its own sign-in.
+- Nothing is sent until you press the button, and only that one issue goes: its
+  counts, dates and one sample with its stack trace. That sample is a real log line —
+  if your logs must not leave the machine, set the assistant to **None**.
+- The sample goes on standard input, never on the command line, and the assistant is
+  started with no tools. Log text is whatever an application chose to write; it
+  should not be able to run anything by being read.
+- No assistant installed, not signed in, no answer in two minutes, or an answer with
+  no verdict in it: you get LogLens's own verdict and a line saying why.
+
+### Letting Copilot work through the list (MCP)
+
+The same executable is a [Model Context Protocol](https://modelcontextprotocol.io)
+server: `LogLens.exe --mcp`. Point GitHub Copilot (VS Code or the CLI), Claude or any
+other MCP client at it and the assistant can list the issues most serious first,
+read each one's sample and stack trace, and record what it decided.
+
+**Copy MCP setup** in the Issues window puts the configuration on the clipboard with
+the right path filled in:
+
+```json
+{
+  "mcpServers": {
+    "loglens": { "type": "stdio", "command": "C:\\Tools\\LogLens.exe", "args": ["--mcp"] }
+  }
+}
+```
+
+Paste it into the client's MCP configuration (`~/.copilot/mcp-config.json` for the
+Copilot CLI; in VS Code's `mcp.json` the outer key is `servers`). Then ask, for
+example, *"use loglens to triage the most serious issues in Prod"*.
+
+| Tool | Does |
+|---|---|
+| `list_issues` | Issues, most serious first, with LogLens's verdict. Filter by view or severity. |
+| `get_issue` | One issue in full: counts, dates, sample, stack trace, reasons, notes. |
+| `add_note` | Records the assistant's conclusion; it shows in the Issues window. |
+| `set_ticket` | Records a ticket key, so the issue stops looking new. |
+| `set_ignored` | Hides noise (or brings it back). History is kept. |
+
+It is a process the client starts and talks to over a pipe — nothing is hosted and no
+port is opened. It reads the database beside your workspace (`--db <path>` for
+another), works while LogLens is open or closed, and has no delete: the worst an
+assistant can do is hide an issue, which **Show ignored** undoes.
+
 ### Where it lives
 
 `loglens.issues.db` sits beside your workspace, so a portable install carries its
@@ -559,7 +627,8 @@ dotnet run --project tests\Integration
 
 runs the features end to end with no window — files are written while the app's
 own logic tails them: filters, chips, find, rotation, the merged timeline, rules,
-alerts, the issue database, saving and reopening a workspace, archives. It needs
+alerts, the issue database, triage (with a stand-in for the Copilot and Claude
+CLIs) and the MCP server, saving and reopening a workspace, archives. It needs
 only the .NET SDK and runs on Windows, macOS and Linux.
 
 ```bash
@@ -695,6 +764,9 @@ skipped so an apparently empty list explains itself; if you need them, turn off
   instant. Set to 0 to load the whole file.
 - **Keep at most N lines per tab** — 200,000 by default. Oldest lines drop off the
   top, which is what keeps memory flat on a log that runs for days.
+- **Triage assistant** — who the ✨ button in the Issues window asks: Automatic
+  (Copilot CLI if installed, else Claude CLI), one of the two, or None for LogLens's
+  own rules only. **Assistant path** is for a CLI that is not on `PATH`.
 
 ---
 
@@ -743,6 +815,9 @@ so they're removed in the .csproj and those two types are referenced by full nam
 
 Being straight about the gaps:
 
+- **It does not fix anything, and it does not triage on its own.** The ✨ button asks
+  when you press it; "Fix now" gives you a prompt to hand to a coding agent, because
+  LogLens does not know where the code is. Nothing runs in the background.
 - **Alerts are local only.** It notifies *you*, on *this* machine, while it's
   running. It will not email, page, or post to Slack — if you need that, you need a
   server-side tool, not a desktop one.

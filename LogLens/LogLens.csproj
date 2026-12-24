@@ -11,10 +11,16 @@
     <RootNamespace>LogLens</RootNamespace>
     <LangVersion>latest</LangVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!--
+      Program.Main, not the Main WPF generates from App.xaml: "LogLens.exe -mcp"
+      (two dashes) has to answer on standard output without a splash screen or a
+      window, and the generated Main shows the splash before any of our code runs.
+    -->
+    <StartupObject>LogLens.Program</StartupObject>
     <!-- Regenerate with tools\New-AppIcon.ps1. Sets the exe, taskbar and window icon. -->
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.5.5</Version>
-    <InformationalVersion>1.5.5</InformationalVersion>
+    <Version>1.5.6</Version>
+    <InformationalVersion>1.5.6</InformationalVersion>
     <Product>LogLens</Product>
     <AssemblyTitle>LogLens - real-time log viewer</AssemblyTitle>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

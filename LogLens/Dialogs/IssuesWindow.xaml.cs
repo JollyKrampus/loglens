@@ -177,7 +177,118 @@ public partial class IssuesWindow : Window
 
         JiraKeyBox.Text = issue.JiraKey ?? "";
         IgnoreButton.Content = issue.Ignored ? "Un-ignore" : "Ignore";
+
+        ShowTriage(issue);
     }
+
+    // ---- triage --------------------------------------------------------------------
+
+    /// <summary>
+    /// The verdict the Apply button would act on: the assistant's, for the issue it
+    /// was asked about, and otherwise the rules' for whatever is selected.
+    /// </summary>
+    private (string Hash, string View, TriageResult Result)? _asked;
+    private bool _triaging;
+
+    private TriageResult TriageFor(LogIssue issue)
+    {
+        if (_asked is { } a && a.Hash == issue.Hash && a.View == issue.View) return a.Result;
+        var rules = IssueTriage.Assess(issue, DateTime.UtcNow);
+        return new TriageResult(rules, rules.Verdict, null, rules.Reasons, null);
+    }
+
+    private void ShowTriage(LogIssue issue)
+    {
+        var result = TriageFor(issue);
+        var text = result.Describe();
+        if (!string.IsNullOrWhiteSpace(issue.Notes)) text += "\n\nNotes:\n" + issue.Notes;
+        TriageText.Text = text;
+
+        ApplyTriageButton.Content = result.Verdict switch
+        {
+            TriageVerdict.FixNow => "Copy fix prompt",
+            TriageVerdict.FileIssue => "Copy Jira ticket",
+            TriageVerdict.Ignore => issue.Ignored ? "Already ignored" : "Ignore it",
+            _ => "Nothing to do yet"
+        };
+        ApplyTriageButton.IsEnabled = !_triaging && result.Verdict switch
+        {
+            TriageVerdict.Watch => false,
+            TriageVerdict.Ignore => !issue.Ignored,
+            _ => true
+        };
+        TriageButton.IsEnabled = !_triaging;
+    }
+
+    private void TriageRow_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not LogIssue issue) return;
+        Grid.SelectedItem = issue;
+        Triage_Click(sender, e);
+    }
+
+    private async void Triage_Click(object sender, RoutedEventArgs e)
+    {
+        if (_triaging || Selected is not { } issue) return;
+
+        _triaging = true;
+        TriageButton.IsEnabled = ApplyTriageButton.IsEnabled = false;
+        var assistant = TriageAssistant.Resolve(_settings);
+        StatusText.Text = assistant is null ? "Triaging…" : $"Asking {assistant.Name}…";
+
+        try
+        {
+            // Off the UI thread: the assistant takes seconds, and starting a process
+            // is not instant either.
+            var result = await Task.Run(() => TriageAssistant.TriageAsync(issue, _settings, DateTime.UtcNow));
+
+            _asked = (issue.Hash, issue.View, result);
+            if (result.FromAssistant)
+            {
+                // Kept with the issue, so the answer is still there next week and an
+                // MCP client reading the issue sees it too.
+                var notes = McpServer.AppendNote(issue.Notes,
+                    $"{result.Headline}: {string.Join(" ", result.Reasons)}", DateTime.UtcNow);
+                _recorder.Store.SetNotes(issue.Hash, issue.View, notes);
+                issue.Notes = notes;
+            }
+            StatusText.Text = "Triage: " + result.Headline;
+        }
+        catch (Exception ex)
+        {
+            App.LogError(ex, "Triage");
+            StatusText.Text = "Triage failed: " + ex.Message;
+        }
+        finally
+        {
+            _triaging = false;
+            if (Selected is { } now) ShowTriage(now);
+        }
+    }
+
+    private void ApplyTriage_Click(object sender, RoutedEventArgs e)
+    {
+        if (Selected is not { } issue) return;
+
+        switch (TriageFor(issue).Verdict)
+        {
+            case TriageVerdict.FixNow:
+                CopyToClipboard(IssueTriage.FixPrompt(issue, DateTime.UtcNow),
+                    "Fix prompt copied — paste it to Copilot or Claude in the repository that writes this log");
+                break;
+            case TriageVerdict.FileIssue:
+                CopyJira_Click(sender, e);
+                break;
+            case TriageVerdict.Ignore when !issue.Ignored:
+                _recorder.Store.SetIgnored(issue.Hash, issue.View, true);
+                Reload();
+                break;
+        }
+    }
+
+    private void CopyMcpSetup_Click(object sender, RoutedEventArgs e) =>
+        CopyToClipboard(McpServer.ClientConfiguration(Environment.ProcessPath ?? "LogLens.exe"),
+            "MCP setup copied — paste it into Copilot's or Claude's MCP configuration");
 
     // ---- actions -------------------------------------------------------------------
 

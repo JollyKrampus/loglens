@@ -118,6 +118,28 @@
             <TextBlock Grid.Column="2" Text="e.g. PLAT" Style="{StaticResource Dim}" Margin="8,0,0,0" />
         </Grid>
 
+        <Grid Margin="0,8,0,8" IsEnabled="{Binding IsChecked, ElementName=TrackIssuesBox}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="180" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Label Grid.Column="0" Content="Triage assistant" />
+            <ComboBox Grid.Column="1" x:Name="AssistantBox"
+                      DisplayMemberPath="Value" SelectedValuePath="Key"
+                      SelectedValue="{Binding TriageAssistant}"
+                      ToolTip="Who the ✨ Triage button in the Issues window asks. LogLens starts the assistant's own command-line tool, which uses its own sign-in; only the issue you triage is sent, and only when you press the button." />
+        </Grid>
+
+        <Grid Margin="0,0,0,4" IsEnabled="{Binding IsChecked, ElementName=TrackIssuesBox}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="180" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Label Grid.Column="0" Content="Assistant path" />
+            <TextBox Grid.Column="1" Text="{Binding TriageAssistantPath, UpdateSourceTrigger=LostFocus}"
+                     ToolTip="Leave empty to find copilot or claude on PATH. Set the full path to the executable if it is installed somewhere else." />
+        </Grid>
+
         <TextBlock Style="{StaticResource Dim}" TextWrapping="Wrap" Margin="0,16,0,0"
                    Text="Settings are stored in the workspace file, so a workspace carries its own look and tailing behaviour. The issue database is a separate file beside it." />
 

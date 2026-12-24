@@ -61,6 +61,18 @@
                       IsReadOnly="True" SelectionMode="Single" HeadersVisibility="Column"
                       RowHeight="24" SelectionChanged="Grid_SelectionChanged">
                 <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="" Width="34" CanUserResize="False">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Button Content="✨" Padding="0" Margin="1" MinWidth="0"
+                                        Click="TriageRow_Click"
+                                        AutomationProperties.AutomationId="TriageRow"
+                                        AutomationProperties.Name="Triage this issue"
+                                        ToolTip="Triage this issue: ask Copilot or Claude (whichever Settings names) whether to ignore it, watch it, file it or fix it now" />
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Triage" Width="92" Binding="{Binding TriageLabel, Mode=OneWay}" />
                     <DataGridTextColumn Header="Sev" Width="52" Binding="{Binding Severity}" />
                     <DataGridTextColumn Header="View" Width="80" Binding="{Binding View}" />
                     <DataGridTextColumn Header="Application" Width="140" Binding="{Binding Sources}" />
@@ -116,6 +128,27 @@
                              TextWrapping="NoWrap" Margin="0,0,0,10" />
 
                     <StackPanel Grid.Row="2">
+                        <Border BorderBrush="{DynamicResource App.Border}" BorderThickness="1"
+                                Padding="8" Margin="0,0,0,10">
+                            <StackPanel>
+                                <TextBox x:Name="TriageText" IsReadOnly="True" TextWrapping="Wrap"
+                                         BorderThickness="0" Background="Transparent"
+                                         MaxHeight="150" VerticalScrollBarVisibility="Auto"
+                                         Margin="0,0,0,8"
+                                         AutomationProperties.AutomationId="TriageText" />
+                                <UniformGrid Columns="2">
+                                    <Button x:Name="TriageButton" Content="✨ Triage" Margin="0,0,3,0"
+                                            Style="{StaticResource AccentButton}" Click="Triage_Click"
+                                            AutomationProperties.AutomationId="TriageButton"
+                                            ToolTip="Ask the assistant chosen in Settings (Copilot CLI or Claude CLI) what to do about this issue. Only this issue's details are sent, and only when you press this. With no assistant installed, LogLens answers from its own rules." />
+                                    <Button x:Name="ApplyTriageButton" Content="Apply" Margin="3,0,0,0"
+                                            Click="ApplyTriage_Click" IsEnabled="False"
+                                            AutomationProperties.AutomationId="ApplyTriageButton"
+                                            ToolTip="Do what the verdict says: ignore the issue, copy a ticket for it, or copy a fix prompt for a coding agent" />
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
                         <Grid Margin="0,0,0,8">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="Auto" />
@@ -152,6 +185,8 @@
         <DockPanel Grid.Row="3" Margin="0,10,0,0">
             <TextBlock x:Name="StatusText" Style="{StaticResource Dim}" DockPanel.Dock="Left" />
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Copy MCP setup" Margin="0,0,8,0" Click="CopyMcpSetup_Click"
+                        ToolTip="Copy the configuration that lets GitHub Copilot or Claude read and triage these issues through LogLens's MCP server (LogLens.exe --mcp). Paste it into the assistant's MCP settings." />
                 <Button Content="Open database folder" Margin="0,0,8,0" Click="OpenDbFolder_Click" />
                 <Button Content="Export visible as CSV…" Margin="0,0,8,0" Click="Export_Click" />
                 <Button Content="Close" Width="88" IsCancel="True" Style="{StaticResource AccentButton}" />

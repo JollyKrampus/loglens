@@ -266,6 +266,24 @@ public sealed class AppSettings : ObservableObject
     /// </summary>
     public bool CheckForUpdates { get => _checkForUpdates; set => Set(ref _checkForUpdates, value); }
 
+    private string _triageAssistant = "auto";
+    private string _triageAssistantPath = "";
+
+    /// <summary>
+    /// Which installed command-line assistant the Issues window's triage button
+    /// asks: "auto" (Copilot CLI if it is installed, else Claude CLI), "copilot",
+    /// "claude", or "off" for LogLens's own rules only. A string rather than an
+    /// enum so a workspace written by a later version, naming an assistant this
+    /// one has never heard of, still loads - and is treated as "auto".
+    /// </summary>
+    public string TriageAssistant { get => _triageAssistant; set => Set(ref _triageAssistant, value ?? "auto"); }
+
+    /// <summary>
+    /// Full path to the assistant's executable, for when it is not on PATH. Empty
+    /// means look it up.
+    /// </summary>
+    public string TriageAssistantPath { get => _triageAssistantPath; set => Set(ref _triageAssistantPath, value ?? ""); }
+
     private bool _autoSaveWorkspace = true;
 
     /// <summary>

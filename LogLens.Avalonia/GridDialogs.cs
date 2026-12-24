@@ -111,7 +111,13 @@ public sealed class RulesWindow : Window
     }
 }
 
-/// <summary>The per-view issue database, read-only browsing plus the Jira copy.</summary>
+/// <summary>
+/// The per-view issue database: browsing, the Jira copy, and the same triage the WPF
+/// window offers - a button on every row and under the list, asking the assistant
+/// chosen in Settings. The verdicts, the assistant call and the fix prompt are all
+/// Core's (<see cref="IssueTriage"/>, <see cref="TriageAssistant"/>); only the
+/// controls are here.
+/// </summary>
 public sealed class IssuesWindow : Window
 {
     public IssuesWindow(IssueRecorder recorder, AppSettings settings)
@@ -124,12 +130,35 @@ public sealed class IssuesWindow : Window
 
         recorder.Flush();
 
-        var grid = new DataGrid
+        DataGrid grid = null!;
+        Func<LogIssue, Task> triage = _ => Task.CompletedTask;
+
+        var triageColumn = new DataGridTemplateColumn
+        {
+            Header = "",
+            Width = new DataGridLength(40),
+            CellTemplate = new global::Avalonia.Controls.Templates.FuncDataTemplate<LogIssue>((_, _) =>
+            {
+                var b = new Button { Content = "✨", Padding = new Thickness(4, 0), MinWidth = 0 };
+                ToolTip.SetTip(b, "Triage this issue: ask Copilot or Claude whether to ignore it, watch it, file it or fix it now");
+                b.Click += async (_, __) =>
+                {
+                    if (b.DataContext is not LogIssue issue) return;
+                    grid.SelectedItem = issue;
+                    await triage(issue);
+                };
+                return b;
+            })
+        };
+
+        grid = new DataGrid
         {
             AutoGenerateColumns = false,
             IsReadOnly = true,
             Columns =
             {
+                triageColumn,
+                new DataGridTextColumn { Header = "Triage", Binding = new global::Avalonia.Data.Binding(nameof(LogIssue.TriageLabel)) },
                 new DataGridTextColumn { Header = "Sev", Binding = new global::Avalonia.Data.Binding(nameof(LogIssue.Severity)) },
                 new DataGridTextColumn { Header = "View", Binding = new global::Avalonia.Data.Binding(nameof(LogIssue.View)) },
                 new DataGridTextColumn { Header = "Application", Binding = new global::Avalonia.Data.Binding(nameof(LogIssue.Sources)) },
@@ -176,14 +205,128 @@ public sealed class IssuesWindow : Window
                 await cb.SetTextAsync(JiraTemplate.Full(issue, settings.JiraProjectKey));
         };
 
+        // ---- triage ----
+        var triageText = new TextBox
+        {
+            IsReadOnly = true,
+            TextWrapping = TextWrapping.Wrap,
+            AcceptsReturn = true,
+            Height = 110,
+            Margin = new Thickness(0, 10, 0, 0),
+            Watermark = "Select an issue to see what LogLens would do about it."
+        };
+        var triageButton = new Button { Content = "✨ Triage" };
+        var apply = new Button { Content = "Apply", IsEnabled = false };
+        (string Hash, string View, TriageResult Result)? asked = null;
+        bool busy = false;
+
+        TriageResult For(LogIssue issue)
+        {
+            if (asked is { } a && a.Hash == issue.Hash && a.View == issue.View) return a.Result;
+            var rules = IssueTriage.Assess(issue, DateTime.UtcNow);
+            return new TriageResult(rules, rules.Verdict, null, rules.Reasons, null);
+        }
+
+        void Show()
+        {
+            if (grid.SelectedItem is not LogIssue issue)
+            {
+                triageText.Text = "";
+                apply.IsEnabled = false;
+                return;
+            }
+
+            var result = For(issue);
+            triageText.Text = result.Describe()
+                              + (string.IsNullOrWhiteSpace(issue.Notes) ? "" : "\n\nNotes:\n" + issue.Notes);
+            apply.Content = result.Verdict switch
+            {
+                TriageVerdict.FixNow => "Copy fix prompt",
+                TriageVerdict.FileIssue => "Copy Jira ticket",
+                TriageVerdict.Ignore => issue.Ignored ? "Already ignored" : "Ignore it",
+                _ => "Nothing to do yet"
+            };
+            apply.IsEnabled = !busy && result.Verdict switch
+            {
+                TriageVerdict.Watch => false,
+                TriageVerdict.Ignore => !issue.Ignored,
+                _ => true
+            };
+            triageButton.IsEnabled = !busy;
+        }
+
+        triage = async issue =>
+        {
+            if (busy) return;
+            busy = true;
+            triageButton.IsEnabled = apply.IsEnabled = false;
+            var assistant = TriageAssistant.Resolve(settings);
+            triageText.Text = assistant is null ? "Triaging…" : $"Asking {assistant.Name}…";
+
+            try
+            {
+                var result = await Task.Run(() => TriageAssistant.TriageAsync(issue, settings, DateTime.UtcNow));
+                asked = (issue.Hash, issue.View, result);
+                if (result.FromAssistant)
+                {
+                    var notes = McpServer.AppendNote(issue.Notes,
+                        $"{result.Headline}: {string.Join(" ", result.Reasons)}", DateTime.UtcNow);
+                    recorder.Store.SetNotes(issue.Hash, issue.View, notes);
+                    issue.Notes = notes;
+                }
+            }
+            catch (Exception ex)
+            {
+                triageText.Text = "Triage failed: " + ex.Message;
+            }
+            finally
+            {
+                busy = false;
+                Show();
+            }
+        };
+
+        grid.SelectionChanged += (_, __) => Show();
+        triageButton.Click += async (_, __) =>
+        {
+            if (grid.SelectedItem is LogIssue issue) await triage(issue);
+        };
+        apply.Click += async (_, __) =>
+        {
+            if (grid.SelectedItem is not LogIssue issue) return;
+            switch (For(issue).Verdict)
+            {
+                case TriageVerdict.FixNow when Clipboard is { } cb:
+                    await cb.SetTextAsync(IssueTriage.FixPrompt(issue, DateTime.UtcNow));
+                    break;
+                case TriageVerdict.FileIssue when Clipboard is { } cb:
+                    await cb.SetTextAsync(JiraTemplate.Full(issue, settings.JiraProjectKey));
+                    break;
+                case TriageVerdict.Ignore when !issue.Ignored:
+                    recorder.Store.SetIgnored(issue.Hash, issue.View, true);
+                    Load();
+                    break;
+            }
+        };
+
+        var mcp = new Button { Content = "Copy MCP setup" };
+        ToolTip.SetTip(mcp, "Copy the configuration that lets GitHub Copilot or Claude read and triage these issues through LogLens's MCP server (LogLens --mcp)");
+        mcp.Click += async (_, __) =>
+        {
+            if (Clipboard is { } cb)
+                await cb.SetTextAsync(McpServer.ClientConfiguration(Environment.ProcessPath ?? "LogLens"));
+        };
+
         var close = new Button { Content = "Close", IsCancel = true, MinWidth = 80 };
         close.Click += (_, __) => Close();
 
         var root = new DockPanel { Margin = new Thickness(14) };
-        var buttons = Ui.Buttons(copy, close);
+        var buttons = Ui.Buttons(triageButton, apply, copy, mcp, close);
         DockPanel.SetDock(buttons, Dock.Bottom);
+        DockPanel.SetDock(triageText, Dock.Bottom);
         DockPanel.SetDock(filterBar, Dock.Top);
         root.Children.Add(buttons);
+        root.Children.Add(triageText);
         root.Children.Add(filterBar);
         root.Children.Add(grid);
 

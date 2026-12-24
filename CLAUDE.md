@@ -16,11 +16,13 @@ merged cross-file timeline, and a local SQLite database that groups repeated err
 into distinct issues you can turn into a Jira ticket.
 
 No installer, no service, no account, no telemetry, no network calls except one
-optional GitHub-releases check. Windows (WPF) is the flagship; macOS (Avalonia) is
+optional GitHub-releases check. (The Issues window's triage button starts the user's
+own Copilot or Claude CLI, which does talk to a service — only when pressed, only
+that one issue. LogLens's own code still makes no call and holds no token.) Windows (WPF) is the flagship; macOS (Avalonia) is
 an early port. `README.md` is the user-facing manual and explains *why* most
 features are shaped the way they are — it is worth reading in full before design work.
 
-Current version: **1.5.5** (see "Releasing" for the three places that number lives).
+Current version: **1.5.6** (see "Releasing" for the three places that number lives).
 
 ---
 
@@ -34,7 +36,9 @@ LogLens.Core/          net10.0, NO UI framework. Models, services, view-models.
                        JiraTemplate, RulePresets, PathResolver, UpdateService,
                        AlertPolicy (when to alert), LineFinder (find-in-tab),
                        ArchiveLocator (which files are a log's archives),
-                       ArchiveReader (streamed search / line window)
+                       ArchiveReader (streamed search / line window),
+                       IssueTriage (the rules' verdict), TriageAssistant (asks
+                       the Copilot or Claude CLI), McpServer (LogLens --mcp)
   ViewModels/          MainVm owns ViewVm owns panes; LogPaneVm (abstract) is
                        subclassed by LogTab (one file), MergedTab (one view) and
                        ArchiveTab (one archived file, read-only, not a source);
@@ -161,7 +165,10 @@ lines and returns 1 if anything failed. No xUnit/NUnit.
   (tail, Archives window, search, open a hit, close), screenshotting each stage to
   the `ui-smoke-shots` artifact. It finds controls by `x:Name` /
   `AutomationProperties.AutomationId` (`Lines`, `OpenArchives`, `CloseArchive`,
-  `FileGrid`, `HitGrid`, `TermBox`, `SearchButton`) — renaming one breaks it.
+  `FileGrid`, `HitGrid`, `TermBox`, `SearchButton`, `IssuesMenu`, `TriageRow`,
+  `TriageText`, `ApplyTriageButton`) — renaming one breaks it. It also starts the
+  exe with `--mcp` and talks to it over pipes, which is the only check that the
+  GUI-subsystem exe really answers on standard output.
 
 ### `tests/RuleCheck`
 
@@ -189,6 +196,7 @@ Sections it covers — add to the matching one rather than starting a new patter
 | Self-update | version/checksum parsing, local-server download + verify (mismatch and missing checksum refused), the rename swap, leftover cleanup, predecessor wait |
 | Tailer | CRLF and UTF-8 across the 64 KB read boundary, partial-line hold-back, truncate-and-rewrite, wildcard roll-over, rename-rotation |
 | Archives | `ArchiveLocator` discovery and each naming shape pinned, streamed search and line numbers across CRLF / bare CR, the line window, a real `ArchiveTab` in a real `ViewVm` (stays out of badge, alerts, issues, merge, sources), `ArchiveBrowserVm`, the `ArchivePath` round-trip |
+| Triage | each rule's verdict pinned, the reply parser, the assistant's argument list free of shell characters |
 | Issue signatures / database / migration | each mask pinned, grouping stability, upsert, per-application filter, v1→v2 schema move |
 
 Helpers: `Expect(ruleSet, line, expectedSeverity, description)`,
@@ -204,14 +212,14 @@ history — nearly every "Fix what the review confirmed" commit adds one.
 ## Releasing
 
 1. Bump the version in **all three** project files — they are currently kept in
-   lockstep at `1.5.5`:
+   lockstep at `1.5.6`:
    - `LogLens/LogLens.csproj` (`<Version>` *and* `<InformationalVersion>`) — this is
      the one `UpdateService.CurrentVersion` reads from the entry assembly and the
      About box shows.
    - `LogLens.Core/LogLens.Core.csproj` (`<Version>`)
    - `LogLens.Avalonia/LogLens.Avalonia.csproj` (`<Version>`, `<InformationalVersion>`)
 2. Move `CHANGELOG.md`'s **Unreleased** section under the new version and date.
-3. `git tag -a v1.5.6 -m "what changed" && git push origin v1.5.6`
+3. `git tag -a v1.5.7 -m "what changed" && git push origin v1.5.7`
 4. The package manifests follow automatically. For a stable tag, the `packages` job
    reads the hash from the release's `SHA256SUMS.txt` (never a local build), updates
    `bucket/loglens.json`, writes `packaging/winget/manifests/…/<version>/` with
@@ -387,6 +395,35 @@ a manual dispatch from a branch called `version-bump` would otherwise stamp
   re-classifies stored rows) and the **richest sample wins** (one with a stack trace
   beats one without).
 - LogLens never talks to Jira. It formats a ticket (`JiraTemplate`) and you paste it.
+
+### Triage and the MCP server
+
+- **Log text never reaches a command line.** `TriageAssistant` sends an issue's
+  evidence on the CLI's standard input; the argument list is a constant. On Windows
+  both CLIs are usually npm `.cmd` shims, and a quote or `%` in an argument to a
+  `.cmd` is a command injection. `IsSafeArgument` refuses anything else at run time,
+  and the checks pin `Instruction` as free of shell characters — so do not add a
+  quote, `%`, `&`, `!` or a newline to it, and never interpolate into it.
+- **The assistant gets no tools** (`--available-tools=` for Copilot, `--tools ""`
+  for Claude). The evidence is whatever an application logged; a line that talks the
+  model into running something must find nothing to run.
+- **The button always produces a verdict.** Not installed, not signed in, a timeout,
+  a reply with no `VERDICT:` line — each falls back to `IssueTriage` and says why.
+  Do not turn any of those into a dialog or an exception.
+- **The rules are not a fallback to be deleted.** They are what the grid column
+  shows (a model call per row would take minutes and ship every sample off the
+  machine), what `list_issues` ranks by, and the baseline a wild answer is shown
+  against. `LogIssue.TriageLabel` is computed, never stored: it depends on *now*.
+- **Nothing triages in the background.** One issue leaves the machine per button
+  press. An "auto-triage new issues" timer would break the product's first promise.
+- **`--mcp` is handled before any UI exists.** WPF: `Program.Main` (the csproj's
+  `StartupObject`), ahead of the generated `App.Main`, because that one shows the
+  splash screen first. Avalonia: the top of `Program.Main`. Standard output is the
+  protocol — never write anything else to it on that path.
+- **The MCP server has no delete tool, on purpose.** Tool results are log text and
+  so is anything a model concludes from them; ignore/ticket/note are all reversible.
+- `McpServer` is hand-written JSON-RPC (five methods) — do not add an MCP SDK
+  package for it.
 
 ### Self-update (Windows)
 

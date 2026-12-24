@@ -6,6 +6,27 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
 
 ## Unreleased
 
+## 1.5.6 — 2026-12-24
+
+### Added
+- **Triage for every issue.** The Issues window shows a verdict on each row —
+  Fix now, File an issue, Watch or Ignore — from fixed rules over severity, how
+  often, how recently and which view, with the reasons listed. A ✨ button on each
+  row asks **GitHub Copilot's CLI** or **Claude's CLI** instead (whichever is
+  installed, or the one chosen in Settings), saves its answer with the issue, and
+  one button then does what the verdict calls for: ignore it, copy a Jira ticket, or
+  copy a fix prompt for a coding agent. Windows and macOS.
+- **LogLens is an MCP server.** `LogLens.exe --mcp` lets Copilot, Claude or any other
+  MCP client list the issues most serious first, read their stack traces, and record
+  notes, ticket keys and ignores. **Copy MCP setup** in the Issues window gives you
+  the configuration to paste.
+
+### Changed
+- **"No network calls" now has a footnote.** LogLens itself still makes none beyond
+  the update check. Pressing ✨ Triage starts an assistant CLI that does, and sends
+  it that one issue's sample line and stack trace. It never happens unprompted, and
+  Settings ▸ Triage assistant ▸ None turns it off.
+
 ## 1.5.5 — 2026-12-24
 
 ### Added
