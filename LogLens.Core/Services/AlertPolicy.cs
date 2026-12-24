@@ -71,6 +71,11 @@ public sealed class AlertPolicy
     /// </summary>
     public static string Title(string viewName, LogLine line, int count)
     {
+        // A line can trigger through "also alert on this pattern" without matching
+        // any rule at all; "Prod — none" would be a poor way to say so.
+        if (line.Severity == Severity.None)
+            return count > 1 ? $"{viewName} — {count} lines matched your pattern" : $"{viewName} — matched your pattern";
+
         var level = line.Severity.ToString().ToLowerInvariant();
         return count > 1 ? $"{viewName} — {count} new {level}s" : $"{viewName} — {level}";
     }
@@ -88,7 +93,9 @@ public sealed class AlertPolicy
         var now = DateTime.Now;
         return new LogLine(1,
             $"{now:yyyy-MM-dd HH:mm:ss.fff}|ERROR|LogLens.Test|This is what an alert looks like",
-            null, now, "test");
+            // Classified, not bare: the title and the sound are both chosen from the
+            // line's severity, and a rule-less line announced itself as "Test — none".
+            new HighlightRule { Name = "Error", Severity = Severity.Error }, now, "test");
     }
 
     private LogLine? FindTrigger(IReadOnlyList<LogLine> lines, out int matchCount)

@@ -224,7 +224,7 @@ public partial class MainWindow : Window
     // Not readonly: a failed update swap disposes and then revives the recorder.
     private IssueRecorder _issues;
 
-    /// <summary>A file tab took on error-level lines; let the alert service decide what to do.</summary>
+    /// <summary>A file tab took on new lines; the alert service decides whether any of them is worth an alert.</summary>
     private void OnAlertsDetected(ViewVm view, LogTab tab, IReadOnlyList<LogLine> lines)
         => _alerts.Consider(this, view.Name, view.Def.AlertsEnabled, tab.Header, lines);
 

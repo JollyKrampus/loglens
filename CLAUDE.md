@@ -58,7 +58,12 @@ LogLens.Avalonia/      net10.0, Avalonia 11.3. The macOS (and future Linux) shel
                        ShellOpen (open -t / open -R / xdg-open), DesktopAlerts
                        (osascript banner + afplay; notify-send on Linux).
 
-tests/RuleCheck/       net10.0-windows console app. The entire test suite.
+tests/RuleCheck/       net10.0-windows console app. Each piece checked on its own.
+tests/Integration/     net10.0 console app, references Core only. The features end
+                       to end: a headless shell around a real MainVm, real files
+                       written while it tails them. Runs on Linux.
+tests/UiSmoke/         net10.0-windows console app. Starts the built LogLens.exe and
+                       drives it through UI Automation. Needs a desktop; CI only.
 
 tools/                 PowerShell: test-log generators, icon and splash renderers
 packaging/             Info.plist, LogLens.icns, macos-readme.txt for the .app bundle
@@ -120,6 +125,8 @@ so plainly rather than reporting a change as verified.
 dotnet build LogLens/LogLens.csproj -c Release -warnaserror
 dotnet build LogLens.Avalonia/LogLens.Avalonia.csproj -c Release
 dotnet run --project tests/RuleCheck -c Release      # exit 0 = all passed
+dotnet run --project tests/Integration -c Release    # runs on Linux too
+dotnet run --project tests/UiSmoke -c Release -- LogLens/bin/Release/net10.0-windows/LogLens.exe ui-smoke-shots
 
 # Fake traffic to try it against (writes .\testlogs\, gitignored)
 .\tools\Write-TestLogs.ps1 -Seconds 120        # generic INFO/WARN/ERROR/FATAL mix
@@ -135,9 +142,30 @@ The macOS `.app` bundle is assembled only in CI (`build-macos` job in
 
 ---
 
-## Checks: `tests/RuleCheck`
+## Checks
 
-There is no xUnit/NUnit. The whole suite is one runnable console program
+Three suites, one convention: a runnable console program that prints `PASS` / `FAIL`
+lines and returns 1 if anything failed. No xUnit/NUnit.
+
+- **`tests/RuleCheck`** pins each piece on its own — one classifier, one tailer, one
+  store. Described below; this is where a bug fix's regression case goes.
+- **`tests/Integration`** asks whether the pieces add up to the features in the
+  README. `Harness.cs` is LogLens without a window: it wires a `MainVm` exactly as
+  both shells' `MainWindow` constructors do (issue recorder beside the workspace,
+  `AlertPolicy` on `AlertsDetected`, the auto-save tick) and collects what a shell
+  would show. Each scenario is a user's session against real files in a temp folder.
+  **It is the only suite that runs in a Linux container — run it before reporting a
+  Core change as verified.** If a shell starts wiring something new to the
+  view-models, mirror it in `Shell`, or the scenarios test a different app.
+- **`tests/UiSmoke`** starts the built WPF exe and drives it through UI Automation
+  (tail, Archives window, search, open a hit, close), screenshotting each stage to
+  the `ui-smoke-shots` artifact. It finds controls by `x:Name` /
+  `AutomationProperties.AutomationId` (`Lines`, `OpenArchives`, `CloseArchive`,
+  `FileGrid`, `HitGrid`, `TermBox`, `SearchButton`) — renaming one breaks it.
+
+### `tests/RuleCheck`
+
+The original suite is one runnable console program
 (`tests/RuleCheck/Program.cs`, ~1,600 lines) that prints `PASS` / `FAIL` / `SKIP`
 lines and returns 1 if anything failed. Deliberate: you can read the output and see
 exactly which real log line classified wrong.

@@ -26,7 +26,7 @@ public sealed class ViewVm : ObservableObject, IDisposable
     /// <summary>Every pane in this view: the merged timeline first, if enabled, then the files.</summary>
     public ObservableCollection<LogPaneVm> Tabs { get; } = [];
 
-    /// <summary>Raised when a file tab ingests error-level lines, for the alert service.</summary>
+    /// <summary>Raised for every batch a file tab ingests; the alert policy decides what is worth an alert.</summary>
     public event Action<ViewVm, LogTab, IReadOnlyList<LogLine>>? AlertsDetected;
 
     /// <summary>Raised for every ingested batch, for the issue recorder.</summary>

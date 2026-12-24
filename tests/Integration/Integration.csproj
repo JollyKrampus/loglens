@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!--
+      Plain net10.0 and a reference to LogLens.Core only, on purpose: these scenarios
+      drive the same view-model objects both shells bind, so they run anywhere Core
+      does - a Linux dev container included - where tests/RuleCheck needs Windows.
+    -->
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>LogLens.Integration</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\LogLens.Core\LogLens.Core.csproj" />
+  </ItemGroup>
+
+</Project>

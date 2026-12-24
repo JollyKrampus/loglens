@@ -33,6 +33,20 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
   teammates keeps theirs. Self-update stays Windows-only — see
   `docs/adr/0002-macos-parity-scope.md`. ([#11](https://github.com/JollyKrampus/loglens/issues/11))
 
+### Fixed
+- **A minimum alert severity of Warn, and "Also alert on this pattern", now work on
+  their own.** Both were only consulted for a batch of lines that also contained an
+  error or fatal, so a warning — or a pattern match on an INFO line — alerted only
+  when an error happened to arrive in the same poll. Every batch now goes to the
+  alert policy. The unread dot on tabs and views is unchanged: errors and fatals
+  only. A pattern match on a line no rule classifies is titled "matched your
+  pattern" rather than "none".
+- **"Send a test alert" is titled "Test — error"**, not "Test — none", and plays the
+  error sound.
+- **Opening a workspace no longer marks it unsaved.** Restoring a tab's saved filter
+  or chips put a star in the title bar at startup and caused one pointless rewrite
+  of the workspace file.
+
 ### Changed
 - **Issue grouping masks short ids and numbered names.** Short hex ids
   (`correlationId=5747bc31`) and digits inside lowercase names (`node7`,

@@ -214,13 +214,22 @@ public sealed class LogTab : LogPaneVm
                 isContinuation: continuation));
         }
 
-        AppendLines(built, out int newAlerts);
+        AppendLines(built, out _);
         LinesAppended?.Invoke(new LinesAppendedEventArgs(this, built, false));
 
-        if (newAlerts > 0) AlertsDetected?.Invoke(this, built);
+        // Every batch, not only the ones with errors in them: whether a line is
+        // worth an alert is AlertPolicy's call, and it can say yes to a warning
+        // (minimum severity lowered to Warn) or to a plain INFO line ("also alert
+        // on this pattern"). Gating on newAlerts here made both settings work only
+        // when an error happened to arrive in the same poll.
+        AlertsDetected?.Invoke(this, built);
     }
 
-    /// <summary>Raised with the batch that contained errors, for the notification service.</summary>
+    /// <summary>
+    /// Raised with every ingested batch, for the notification service to judge.
+    /// Not to be confused with <see cref="LogPaneVm.AlertCount"/>, the unread badge,
+    /// which stays errors-and-fatals only.
+    /// </summary>
     public event Action<LogTab, IReadOnlyList<LogLine>>? AlertsDetected;
 
     public override void Dispose()

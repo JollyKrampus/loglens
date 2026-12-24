@@ -152,8 +152,10 @@ that matters most: the About box and the update check both read it from the asse
 
 Every push to `main` and every pull request runs **build-windows** — the other two
 jobs skip. It restores, builds the WPF app with warnings-as-errors, builds the Avalonia
-app, then runs `tests/RuleCheck`. Nothing is published and no artifact is uploaded. A
-run is about two minutes.
+app, then runs three suites: `tests/RuleCheck` (each piece on its own),
+`tests/Integration` (the features end to end, against real files) and `tests/UiSmoke`
+(the real `LogLens.exe`, clicked through with UI Automation). Nothing is published;
+the only artifact is the smoke test's screenshots. A run is a few minutes.
 
 **Tags and manual runs** do more. `build-windows` additionally publishes the portable
 exe and its `SHA256SUMS.txt`; **build-macos** runs on a macOS runner and produces the
@@ -180,7 +182,9 @@ binaries themselves live as release assets.
 What forces the shape:
 
 - **Windows runners are unavoidable.** WPF will not build on Linux, and neither will
-  `tests/RuleCheck` — it exercises the Windows-only sound library.
+  `tests/RuleCheck` — it exercises the Windows-only sound library — or
+  `tests/UiSmoke`, which needs the WPF app and a desktop to run it on.
+  `tests/Integration` references only the cross-platform core and runs anywhere.
 - **The Mac build needs a real macOS runner**, so executable bits and tar metadata
   come out right.
 
@@ -546,6 +550,25 @@ dotnet run --project tests\RuleCheck
 That classifies known-tricky lines against every preset and prints PASS/FAIL —
 including the "INFO whose message says error" case above. Add a case there if you
 hit a line that colours wrong.
+
+Two more suites sit beside it, with the same PASS/FAIL output:
+
+```bash
+dotnet run --project tests\Integration
+```
+
+runs the features end to end with no window — files are written while the app's
+own logic tails them: filters, chips, find, rotation, the merged timeline, rules,
+alerts, the issue database, saving and reopening a workspace, archives. It needs
+only the .NET SDK and runs on Windows, macOS and Linux.
+
+```bash
+dotnet build LogLens -c Release
+dotnet run --project tests\UiSmoke -c Release
+```
+
+starts the built `LogLens.exe` and clicks through it (Windows only, and it moves the
+mouse while it runs).
 
 To generate NLog-shaped traffic to try it against:
 
