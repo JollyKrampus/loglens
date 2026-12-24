@@ -6,7 +6,24 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
 
 ## Unreleased
 
+## 1.5.5 — 2026-12-24
+
 ### Added
+- **Archives: browse and search a log's rolled-over files.** The new **Archives**
+  button on every file tab (also Files ▸ Browse and search archives…,
+  `Ctrl+Shift+F` on Windows) lists that log's archived files — numbered files beside
+  it, and matching files up to two sub-folders down, such as `archive\app.2026-08-13.log`
+  — and searches across all of them, plain text or regex. Double-click a file to open
+  it as a read-only tab, or a search hit to open the archive at that line. Archive
+  tabs get the usual chips, filters, find and highlight rules, but never raise
+  alerts, count in the sidebar badge, feed the issue database or join the merged
+  timeline, and are not saved in the workspace. Nothing is read until you ask and
+  everything is streamed on a background thread, so tailing is unaffected and memory
+  stays flat; an archive bigger than **Max lines per tab** opens as a window of
+  lines, and says which. If your archives are named unusually or kept elsewhere, set
+  an **Archive location** (folder or wildcard) per tab — it is saved in the
+  workspace as a new optional field, which older versions ignore. Compressed
+  archives (`.zip`, `.gz`) are counted but not read. Both Windows and macOS.
 - **Find, editor/Finder and alerts on macOS.** The Mac app gains find-in-tab
   (`Cmd+F`; `Cmd+G` / `Shift+Cmd+G` or Enter / Shift+Enter to step), **Editor** and
   **Show in Finder** on the Files menu, the pane toolbar and the log's right-click
@@ -17,6 +34,20 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
   Mac sound choice is stored separately, so a workspace shared with Windows
   teammates keeps theirs. Self-update stays Windows-only — see
   `docs/adr/0002-macos-parity-scope.md`. ([#11](https://github.com/JollyKrampus/loglens/issues/11))
+
+### Fixed
+- **A minimum alert severity of Warn, and "Also alert on this pattern", now work on
+  their own.** Both were only consulted for a batch of lines that also contained an
+  error or fatal, so a warning — or a pattern match on an INFO line — alerted only
+  when an error happened to arrive in the same poll. Every batch now goes to the
+  alert policy. The unread dot on tabs and views is unchanged: errors and fatals
+  only. A pattern match on a line no rule classifies is titled "matched your
+  pattern" rather than "none".
+- **"Send a test alert" is titled "Test — error"**, not "Test — none", and plays the
+  error sound.
+- **Opening a workspace no longer marks it unsaved.** Restoring a tab's saved filter
+  or chips put a star in the title bar at startup and caused one pointless rewrite
+  of the workspace file.
 
 ### Changed
 - **Issue grouping masks short ids and numbered names.** Short hex ids

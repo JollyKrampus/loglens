@@ -261,11 +261,12 @@ public partial class MainWindow : Window
     /// The file a pane's editor/reveal actions target: the tab's own file, or — on the
     /// merged timeline, which has no single file — the SELECTED LINE's source file.
     /// </summary>
-    private LogTab? ResolveTargetTab(LogPaneVm? pane, out string? whyNot)
+    private LogPaneVm? ResolveTargetTab(LogPaneVm? pane, out string? whyNot)
     {
         whyNot = null;
 
-        if (pane is LogTab file) return file;
+        // An archive tab is one file too — the archived one.
+        if (pane is LogTab or ArchiveTab) return pane;
 
         if (pane is MergedTab merged)
         {
@@ -284,23 +285,23 @@ public partial class MainWindow : Window
         return null;
     }
 
-    private async Task OpenInEditor(LogTab tab, bool confirm)
+    private async Task OpenInEditor(LogPaneVm tab, bool confirm)
     {
         var error = await Task.Run(() => ShellOpen.OpenInEditor(tab.ResolvedFilePath));
         if (error is not null) Notify(error);
         else if (confirm) Notify("Opened in editor");
     }
 
-    private async Task Reveal(LogTab tab)
+    private async Task Reveal(LogPaneVm tab)
     {
         var error = await Task.Run(() => ShellOpen.Reveal(tab.ResolvedFilePath));
         if (error is not null) Notify(error);
     }
 
     /// <summary>Main menu: the selected tab's file. The merged view has none.</summary>
-    private LogTab? CurrentFileTab()
+    private LogPaneVm? CurrentFileTab()
     {
-        if (Pane is LogTab tab) return tab;
+        if (Pane is LogTab or ArchiveTab) return Pane;
         Notify(Pane is MergedTab ? "The merged view spans several files — use a file tab" : "No log file selected");
         return null;
     }
@@ -477,8 +478,49 @@ public partial class MainWindow : Window
     private void CloseTab_Click(object? sender, RoutedEventArgs e)
     {
         if (View is null || Pane is null) return;
+        // Archive tabs are not part of the workspace, so closing one changes nothing to save.
+        bool saved = !Pane.IsArchive;
         View.RemoveTab(Pane);
-        _vm.Dirty = true;
+        if (saved) _vm.Dirty = true;
+    }
+
+    // ---- archives -----------------------------------------------------------------
+
+    private ArchivesWindow? _archives;
+
+    /// <summary>
+    /// One Archives window at a time, for the tab it was opened from. Non-modal: a
+    /// hit opens in the main window while the results stay put beside it.
+    /// </summary>
+    private void ShowArchives(LogPaneVm? pane)
+    {
+        if (View is null || pane is not LogTab tab)
+        {
+            Notify(pane is MergedTab ? "The merged view spans several files — use a file tab"
+                 : pane is ArchiveTab ? "This tab is already an archive — open Archives from the live log's tab"
+                 : "No log file selected");
+            return;
+        }
+
+        _archives?.Close();
+
+        var browser = new ArchiveBrowserVm(View, tab, new AvaloniaUiThread());
+        browser.SourceChanged += () => _vm.Dirty = true;
+
+        var window = new ArchivesWindow(browser);
+        window.Closed += (_, __) => { if (ReferenceEquals(_archives, window)) _archives = null; };
+        _archives = window;
+        window.Show(this);
+    }
+
+    private void Archives_Click(object? sender, RoutedEventArgs e) => ShowArchives(Pane);
+
+    private void PaneArchives_Click(object? sender, RoutedEventArgs e)
+        => ShowArchives((sender as Control)?.DataContext as LogPaneVm ?? Pane);
+
+    private void PaneCloseArchive_Click(object? sender, RoutedEventArgs e)
+    {
+        if (View is not null && (sender as Control)?.DataContext is ArchiveTab tab) View.RemoveTab(tab);
     }
 
     private void ToggleMerged_Click(object? sender, RoutedEventArgs e)

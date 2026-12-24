@@ -251,6 +251,7 @@ internal static class Program
         CheckContinuationSemantics();
         CheckUpdater();
         CheckTailer();
+        CheckArchives();
         CheckSignatures();
         CheckIssueStore();
 
@@ -921,6 +922,333 @@ internal static class Program
         Report(s1.SoundFor(Severity.Fatal) == "a.wav",
             "FATAL falls back to the main sound when the option is off",
             $"fatal={s1.SoundFor(Severity.Fatal)}");
+    }
+
+    // ================= archives =================
+
+    /// <summary>
+    /// Archive discovery, the streaming search, and the read-only tab — against real
+    /// files in a real folder tree shaped like an NLog target with
+    /// <c>archiveFileName="archive/app.{#}.log"</c>.
+    /// </summary>
+    private static void CheckArchives()
+    {
+        Section("Archives");
+
+        var root = Path.Combine(Path.GetTempPath(), $"loglens-archives-{Guid.NewGuid():N}");
+        var logs = Path.Combine(root, "logs");
+        var archive = Path.Combine(logs, "archive");
+        var month = Path.Combine(archive, "2026-07");
+        Directory.CreateDirectory(month);
+
+        var day = new DateTime(2026, 8, 14, 12, 0, 0);
+        string Put(string dir, string name, int daysOld, string text)
+        {
+            var p = Path.Combine(dir, name);
+            File.WriteAllText(p, text);
+            File.SetLastWriteTime(p, day.AddDays(-daysOld));
+            return p;
+        }
+
+        try
+        {
+            var live = Put(logs, "app.log", 0, FileText("2026-08-14 12:00:00.000|INFO|App|live"));
+            Put(logs, "app-errors.log", 0, FileText("2026-08-14 12:00:00.000|ERROR|App|a second live log"));
+            Put(logs, "app.1.log", 1, FileText("2026-08-13 23:59:59.000|INFO|App|numbered sibling"));
+            Put(archive, "app.2026-08-12.log", 2, FileText("2026-08-12 10:00:00.000|INFO|App|two days ago"));
+            Put(archive, "app.2026-08-11.log", 3, FileText("2026-08-11 10:00:00.000|INFO|App|three days ago"));
+            Put(archive, "app-errors.2026-08-11.log", 3, FileText("2026-08-11 10:00:00.000|ERROR|App|a neighbour's archive"));
+            Put(archive, "app.2026-08-10.zip", 4, "PK");
+            Put(month, "app.log", 30, FileText("2026-07-15 10:00:00.000|INFO|App|dated folder"));
+
+            // ---- discovery ------------------------------------------------------
+
+            var found = ArchiveLocator.Find(live);
+            var names = found.Files.Select(f => Path.GetRelativePath(logs, f.Path).Replace('\\', '/')).ToArray();
+            string[] expected = ["app.1.log", "archive/app.2026-08-12.log", "archive/app.2026-08-11.log", "archive/2026-07/app.log"];
+
+            Report(names.SequenceEqual(expected),
+                "archives are found beside the log and in its sub-folders, newest first",
+                $"got [{string.Join(", ", names)}]");
+
+            Report(!names.Contains("app.log"), "the file being tailed is never its own archive",
+                $"got [{string.Join(", ", names)}]");
+
+            Report(!names.Any(n => n.Contains("app-errors")),
+                "another log sharing the prefix is not mistaken for an archive, nor are its archives",
+                $"got [{string.Join(", ", names)}]");
+
+            Report(found.Compressed == 1 && found.Error is null,
+                "compressed archives are left out and counted, so the list can say so",
+                $"compressed={found.Compressed} error={found.Error}");
+
+            (string name, string stem, bool requireDigit, bool expect)[] shapes =
+            [
+                ("app.1.log", "app", true, true),
+                ("app_2026-08-14.log", "app", true, true),
+                ("app.log.3", "app", true, true),
+                ("app.2026-08-14.0.log", "app", true, true),
+                ("app.log", "app", false, true),
+                ("app.log", "app", true, false),
+                ("app-errors.log", "app", true, false),
+                ("app-errors.1.log", "app", true, false),
+                ("application.1.log", "app", true, false),
+                ("other.1.log", "app", true, false),
+            ];
+            foreach (var (name, stem, requireDigit, expect) in shapes)
+            {
+                bool got = ArchiveLocator.IsArchiveName(name, stem, ".log", requireDigit);
+                Report(got == expect,
+                    $"archive naming: '{name}' {(expect ? "is" : "is not")} an archive of '{stem}.log'"
+                    + (requireDigit ? " beside it" : " in a sub-folder"),
+                    $"got {got}");
+            }
+
+            // A wildcard tab: every other match of the wildcard is an archive.
+            Put(logs, "svc-20260813.log", 1, FileText("yesterday"));
+            var today = Put(logs, "svc-20260814.log", 0, FileText("today"));
+            var rolled = ArchiveLocator.Find(Path.Combine(logs, "svc-*.log"));
+            Report(rolled.Files.Count == 1 && rolled.Files[0].Name == "svc-20260813.log"
+                   && PathResolver.Resolve(Path.Combine(logs, "svc-*.log")) == today,
+                "a wildcard tab's older matches are its archives; the newest is the live file",
+                $"got [{string.Join(", ", rolled.Files.Select(f => f.Name))}]");
+
+            // The explicit location wins outright, and a relative one is taken from
+            // the log's own folder.
+            var explicitSpec = ArchiveLocator.Find(live, Path.Combine("archive", "app-errors.*.log"));
+            Report(explicitSpec.Files.Count == 1 && explicitSpec.Files[0].Name == "app-errors.2026-08-11.log",
+                "an explicit archive location replaces the guess, relative to the log's folder",
+                $"got [{string.Join(", ", explicitSpec.Files.Select(f => f.Name))}] error={explicitSpec.Error}");
+
+            var folderSpec = ArchiveLocator.Find(live, "archive");
+            Report(folderSpec.Files.Count == 3 && folderSpec.Compressed == 1,
+                "an explicit location may be a folder: everything in it, compressed files aside",
+                $"files={folderSpec.Files.Count} compressed={folderSpec.Compressed}");
+
+            var missing = ArchiveLocator.Find(live, Path.Combine(root, "nowhere", "*.log"));
+            var gone = ArchiveLocator.Find(Path.Combine(root, "no-such-folder", "app.log"));
+            Report(missing.Files.Count == 0 && missing.Error is not null && gone.Files.Count == 0,
+                "a missing archive folder is a message, not an exception",
+                $"error={missing.Error}");
+
+            // ---- reading and searching -----------------------------------------
+
+            // CRLF, a bare CR, and no newline on the last line: the three things two
+            // splitters would disagree about.
+            var mixed = Put(archive, "app.2026-08-09.log", 5,
+                "2026-08-09 10:00:00.000|INFO|App|one\r\n"
+                + "2026-08-09 10:00:01.000|ERROR|App|Timeout calling payments\r\n"
+                + "   at Acme.Payments.Charge()\r"
+                + "2026-08-09 10:00:02.000|INFO|App|four\n"
+                + "2026-08-09 10:00:03.000|WARN|App|timeout budget low");
+            var mixedFile = new ArchiveFile(mixed, "app.2026-08-09.log", archive, new FileInfo(mixed).Length, day);
+
+            var plain = ArchiveReader.BuildMatcher("timeout", false, false, out _)!;
+            var hits = new List<ArchiveHit>();
+            bool complete = ArchiveReader.SearchFile(mixedFile, plain, 100, hits, CancellationToken.None);
+            Report(complete && hits.Select(h => h.LineNumber).SequenceEqual(new long[] { 2, 5 }),
+                "search reports 1-based line numbers across CRLF, bare CR and an unterminated last line",
+                $"got [{string.Join(", ", hits.Select(h => h.LineNumber))}] complete={complete}");
+
+            var cased = ArchiveReader.BuildMatcher("timeout", false, true, out _)!;
+            hits.Clear();
+            ArchiveReader.SearchFile(mixedFile, cased, 100, hits, CancellationToken.None);
+            Report(hits.Count == 1 && hits[0].LineNumber == 5, "match case narrows a plain search",
+                $"got [{string.Join(", ", hits.Select(h => h.LineNumber))}]");
+
+            var rx = ArchiveReader.BuildMatcher(@"\|(ERROR|WARN)\|", true, false, out var rxError)!;
+            hits.Clear();
+            ArchiveReader.SearchFile(mixedFile, rx, 100, hits, CancellationToken.None);
+            Report(rxError is null && hits.Count == 2, "a regex search matches per line",
+                $"hits={hits.Count} error={rxError}");
+
+            var bad = ArchiveReader.BuildMatcher("(unclosed", true, false, out var badError);
+            Report(bad is null && !string.IsNullOrEmpty(badError)
+                   && ArchiveReader.BuildMatcher("", false, false, out _) is null,
+                "a bad pattern is reported rather than thrown; an empty term searches nothing",
+                $"error={badError}");
+
+            hits.Clear();
+            bool capped = !ArchiveReader.SearchFile(mixedFile, _ => true, 3, hits, CancellationToken.None);
+            Report(capped && hits.Count == 3, "a search stops at its hit cap and says it stopped early",
+                $"hits={hits.Count} capped={capped}");
+
+            var big = Put(archive, "app.2026-08-08.log", 6,
+                string.Concat(Enumerable.Range(1, 10).Select(i => $"2026-08-08 10:00:{i:00}.000|INFO|App|line-{i}\n")));
+
+            var tail = ArchiveReader.ReadWindow(big, null, 4, CancellationToken.None);
+            Report(tail.FirstNumber == 7 && tail.TotalLines == 10
+                   && tail.Lines.Select(l => l[(l.LastIndexOf('|') + 1)..]).SequenceEqual(["line-7", "line-8", "line-9", "line-10"]),
+                "reading the end of an archive larger than the cap keeps the file's own line numbers",
+                $"first={tail.FirstNumber} total={tail.TotalLines} count={tail.Lines.Count}");
+
+            var around = ArchiveReader.ReadWindow(big, 5, 4, CancellationToken.None);
+            Report(around.FirstNumber == 3 && around.Lines.Count == 4 && around.Lines[2].EndsWith("line-5"),
+                "reading at a hit takes a window with that line inside it",
+                $"first={around.FirstNumber} count={around.Lines.Count}");
+
+            var whole = ArchiveReader.ReadWindow(big, null, 100, CancellationToken.None);
+            var past = ArchiveReader.ReadWindow(big, 500, 4, CancellationToken.None);
+            Report(whole.FirstNumber == 1 && whole.Lines.Count == 10 && whole.TotalLines == 10
+                   && past.FirstNumber == 7 && past.Lines.Count == 4,
+                "a small archive is read whole; a line past the end falls back to the tail",
+                $"whole={whole.FirstNumber}/{whole.Lines.Count} past={past.FirstNumber}/{past.Lines.Count}");
+
+            // ---- the read-only tab, inside a real view -------------------------
+
+            var ui = new PumpedUi();
+            var settings = new AppSettings { PollIntervalMs = 50, InitialTailKb = 0, MaxLines = 1000 };
+            var def = new ViewDef { Name = "Prod", ShowMergedTimeline = true };
+            def.Sources.Add(new LogSource { Path = live });
+
+            using var view = new ViewVm(def, settings, HighlightRule.Defaults, ui);
+            int ingestedFromArchive = 0, alertsFromArchive = 0;
+            view.LinesIngested += (_, _, lines) => { if (lines.Any(l => l.Text.Contains("payments"))) ingestedFromArchive++; };
+            view.AlertsDetected += (_, _, lines) => { if (lines.Any(l => l.Text.Contains("payments"))) alertsFromArchive++; };
+            view.StartAll();
+
+            var settle = TimeSpan.FromSeconds(5);
+            WaitFor(() => { ui.Pump(); return view.FileTabs.All(t => t.IsPrimed); }, settle);
+            int errorsBefore = view.ErrorTotal;
+
+            var tab = view.OpenArchive(mixed, 2);
+            WaitFor(() => { ui.Pump(); return !tab.IsLoading && tab.TotalLines > 0; }, settle);
+            Thread.Sleep(settings.MergeWindowMs + 300);   // let anything that would leak into the merge do so
+            ui.Pump();
+
+            Report(tab.TotalLines == 5 && tab.Buffer.Select(l => l.Number).SequenceEqual(new long[] { 1, 2, 3, 4, 5 })
+                   && tab.ErrorCount == 1 && tab.WarnCount == 1,
+                "an archive tab numbers lines as the search does, and classifies them with the view's rules",
+                $"lines={tab.TotalLines} err={tab.ErrorCount} warn={tab.WarnCount}");
+
+            Report(ReferenceEquals(view.SelectedTab, tab) && !tab.FollowTail && tab.IsArchive && !tab.HasAlert,
+                "opening at a hit selects the tab, stops following the tail, and raises no unread-error badge",
+                $"selected={ReferenceEquals(view.SelectedTab, tab)} follow={tab.FollowTail} alert={tab.AlertCount}");
+
+            Report(view.ErrorTotal == errorsBefore && ingestedFromArchive == 0 && alertsFromArchive == 0
+                   && def.Sources.Count == 1 && view.FileTabs.Count() == 1
+                   && view.Merged is { } m && !m.Buffer.Any(l => l.Text.Contains("payments")),
+                "an archive tab stays out of the sidebar badge, alerts, the issue feed, the merged timeline and the saved sources",
+                $"errors {errorsBefore}->{view.ErrorTotal} ingested={ingestedFromArchive} alerts={alertsFromArchive} sources={def.Sources.Count}");
+
+            var again = view.OpenArchive(mixed, 5);
+            ui.Pump();
+            Report(ReferenceEquals(again, tab) && view.Tabs.OfType<ArchiveTab>().Count() == 1 && !tab.IsLoading,
+                "opening the same archive again reuses its tab, without re-reading when the line is already loaded",
+                $"same={ReferenceEquals(again, tab)} tabs={view.Tabs.OfType<ArchiveTab>().Count()} loading={tab.IsLoading}");
+
+            var capTab = view.OpenArchive(big);
+            WaitFor(() => { ui.Pump(); return !capTab.IsLoading && capTab.TotalLines > 0; }, settle);
+            Report(capTab.TotalLines == 10 && capTab.FollowTail && !capTab.CountsSummary.Contains("search the archives"),
+                "an archive that fits is shown whole, at its end, with no 'partial' note",
+                $"lines={capTab.TotalLines} summary='{capTab.CountsSummary}'");
+
+            // Enough lines for timestamp detection to settle (it samples 120), so the
+            // spill line is judged a continuation exactly as a live tab would judge it.
+            var spill = Put(archive, "app.2026-08-07.log", 7, string.Concat(Enumerable.Range(1, 2000).Select(i =>
+                i == 1500
+                    ? "STDOUT: ****Fatal error received from the child process\n"
+                    : $"2026-08-07 10:{i / 60 % 60:00}:{i % 60:00}.000|INFO|App|line-{i}\n")));
+
+            var windowed = view.OpenArchive(spill, 1500);
+            WaitFor(() => { ui.Pump(); return !windowed.IsLoading && windowed.TotalLines > 0; }, settle);
+            var spillLine = windowed.Buffer.FirstOrDefault(l => l.Number == 1500);
+
+            Report(windowed.TotalLines == 1000 && windowed.Buffer[0].Number == 1000 && windowed.Buffer[^1].Number == 1999
+                   && windowed.CountsSummary.Contains($"lines {1000:N0}–{1999:N0}"),
+                "an archive over the line cap opens as a window around the hit, and says which lines it is showing",
+                $"lines={windowed.TotalLines} first={windowed.Buffer[0].Number} summary='{windowed.CountsSummary}'");
+
+            Report(spillLine is { IsContinuation: true, Severity: Severity.None } && windowed.FatalCount == 0
+                   && spillLine.Timestamp == windowed.Buffer.First(l => l.Number == 1499).Timestamp,
+                "a timestampless line in an archive is a continuation: no severity of its own, its parent's time",
+                $"continuation={spillLine?.IsContinuation} severity={spillLine?.Severity} fatals={windowed.FatalCount}");
+
+            windowed.ShowLine(10);
+            WaitFor(() => { ui.Pump(); return !windowed.IsLoading && windowed.TotalLines > 0; }, settle);
+            Report(windowed.Buffer[0].Number == 1 && windowed.Buffer.Any(l => l.Number == 10) && windowed.TotalLines == 1000,
+                "asking an open archive for a line outside its window re-reads around that line",
+                $"first={windowed.Buffer[0].Number} lines={windowed.TotalLines}");
+
+            view.RemoveTab(tab);
+            view.RemoveTab(capTab);
+            view.RemoveTab(windowed);
+            Report(!view.Tabs.OfType<ArchiveTab>().Any() && def.Sources.Count == 1 && view.SelectedTab is not null,
+                "closing an archive tab removes it and leaves the view's own tabs alone",
+                $"tabs={view.Tabs.Count} sources={def.Sources.Count}");
+
+            // ---- the Archives window's view-model -------------------------------
+
+            var browser = new ArchiveBrowserVm(view, view.FileTabs.First(), ui);
+            browser.Refresh();
+            WaitFor(() => { ui.Pump(); return !browser.IsListing; }, settle);
+            Report(browser.Files.Count == 7 && browser.ListStatus.Contains("7 file(s)") && browser.ListStatus.Contains("compressed"),
+                "the archives window lists the log's archives and mentions the compressed ones it skipped",
+                $"files={browser.Files.Count} status='{browser.ListStatus}'");
+
+            browser.Term = "timeout";
+            browser.Search();
+            WaitFor(() => { ui.Pump(); return !browser.IsSearching; }, settle);
+            ui.Pump();
+            Report(browser.Hits.Count == 2 && browser.Hits.All(h => h.File.Path == mixed)
+                   && browser.SearchStatus.StartsWith("2 hit(s) in 7 file(s)"),
+                "searching reads every listed archive and reports hits with their file and line",
+                $"hits={browser.Hits.Count} status='{browser.SearchStatus}'");
+
+            browser.Open(browser.Hits[1]);
+            var viaHit = view.Tabs.OfType<ArchiveTab>().Single();
+            WaitFor(() => { ui.Pump(); return !viaHit.IsLoading && viaHit.TotalLines > 0; }, settle);
+            Report(viaHit.FilePath == mixed && viaHit.Buffer.Any(l => l.Number == 5 && l.Text.Contains("budget")),
+                "following a hit opens that archive with the hit's line loaded",
+                $"path={viaHit.FilePath} lines={viaHit.TotalLines}");
+
+            browser.Term = "line-1500";
+            browser.Search([browser.Files.First(f => f.Path == big)]);
+            WaitFor(() => { ui.Pump(); return !browser.IsSearching; }, settle);
+            ui.Pump();
+            Report(browser.Hits.Count == 0 && browser.SearchStatus.StartsWith("No matches in 1 file(s)"),
+                "a search can be narrowed to the selected files",
+                $"hits={browser.Hits.Count} status='{browser.SearchStatus}'");
+
+            browser.Term = "(unclosed";
+            browser.IsRegex = true;
+            browser.Search();
+            ui.Pump();
+            Report(!browser.IsSearching && browser.Hits.Count == 0 && browser.SearchStatus.Length > 0,
+                "a bad regex in the archives window shows its error and searches nothing",
+                $"status='{browser.SearchStatus}'");
+
+            bool dirtied = false;
+            browser.SourceChanged += () => dirtied = true;
+            browser.ArchivePath = Path.Combine("archive", "app-errors.*.log");
+            WaitFor(() => { ui.Pump(); return !browser.IsListing; }, settle);
+            Report(dirtied && def.Sources[0].ArchivePath.Length > 0 && browser.Files.Count == 1,
+                "setting the archive location stores it on the source, dirties the workspace and re-lists",
+                $"dirtied={dirtied} files={browser.Files.Count}");
+            browser.Dispose();
+
+            // ---- workspace contract ---------------------------------------------
+
+            var wsPath = Path.Combine(root, "ws.json");
+            var ws = Workspace.CreateDefault();
+            ws.Views[0].Sources.Add(new LogSource { Path = live, ArchivePath = @"archive\app.*.log" });
+            ws.Views[0].Sources.Add(new LogSource { Path = today });
+            WorkspaceStore.Save(ws, wsPath);
+            var back = WorkspaceStore.Load(wsPath);
+            Report(back.Views[0].Sources[0].ArchivePath == @"archive\app.*.log"
+                   && back.Views[0].Sources[1].ArchivePath == ""
+                   && back.Views[0].Sources[0].Clone().ArchivePath == @"archive\app.*.log",
+                "the archive location round-trips, defaults to automatic, and survives duplicating a view",
+                $"got '{back.Views[0].Sources[0].ArchivePath}' / '{back.Views[0].Sources[1].ArchivePath}'");
+        }
+        catch (Exception ex)
+        {
+            Report(false, "archive checks ran to completion", ex.ToString());
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
     }
 
     // ================= issue grouping =================

@@ -152,8 +152,10 @@ that matters most: the About box and the update check both read it from the asse
 
 Every push to `main` and every pull request runs **build-windows** — the other two
 jobs skip. It restores, builds the WPF app with warnings-as-errors, builds the Avalonia
-app, then runs `tests/RuleCheck`. Nothing is published and no artifact is uploaded. A
-run is about two minutes.
+app, then runs three suites: `tests/RuleCheck` (each piece on its own),
+`tests/Integration` (the features end to end, against real files) and `tests/UiSmoke`
+(the real `LogLens.exe`, clicked through with UI Automation). Nothing is published;
+the only artifact is the smoke test's screenshots. A run is a few minutes.
 
 **Tags and manual runs** do more. `build-windows` additionally publishes the portable
 exe and its `SHA256SUMS.txt`; **build-macos** runs on a macOS runner and produces the
@@ -180,7 +182,9 @@ binaries themselves live as release assets.
 What forces the shape:
 
 - **Windows runners are unavoidable.** WPF will not build on Linux, and neither will
-  `tests/RuleCheck` — it exercises the Windows-only sound library.
+  `tests/RuleCheck` — it exercises the Windows-only sound library — or
+  `tests/UiSmoke`, which needs the WPF app and a desktop to run it on.
+  `tests/Integration` references only the cross-platform core and runs anywhere.
 - **The Mac build needs a real macOS runner**, so executable bits and tar metadata
   come out right.
 
@@ -210,6 +214,7 @@ What differs from Windows, on purpose
 | | Windows | macOS |
 |---|---|---|
 | Find in tab | `Ctrl+F` | `Cmd+F`; `Cmd+G` / `Shift+Cmd+G` (and `F3` / `Shift+F3`) step |
+| Archives | `Ctrl+Shift+F`, Files menu, tab button | Files menu, tab button |
 | Editor | default app for `.log` (Notepad fallback) | default **text** editor (`open -t`) — macOS hands `.log` to Console.app otherwise |
 | Show the file | File Explorer, file selected | Finder, file selected |
 | Alert notification | tray balloon; clicking it jumps to the view | Notification Center banner; clicking it opens Script Editor (an unsigned app can't own its notifications) |
@@ -293,6 +298,7 @@ managers create it, and you can too. The status bar always shows the path in use
 | **F / E / W / I / D chips** | Severity filter — any combination at once, so "errors, warnings and fatals only" is three clicks. Stack traces and other unclassified lines follow the line they belong to, so filtering to errors keeps each error's trace attached. All chips on = show everything. |
 | **Editor** | Opens the tab's log file in your default editor (Notepad if nothing is associated with `.log`; on macOS, your default text editor). Also on the right-click menu, along with "Show in File Explorer" (Finder on macOS). A wildcard tab opens whichever file it is tailing right now. **In the merged view** these act on the *selected line's* source file — every merged line knows where it came from — and "Go to this line's file tab" jumps to that file's tab with the line selected. |
 | **Find** | `Ctrl+F` (`Cmd+F` on macOS). Enter for next, Shift+Enter for previous, with a match count. |
+| **Archives** | `Ctrl+Shift+F`, or the button on any file tab. Lists that log's rolled-over files, opens one as a read-only tab, and searches them all — see [Archives](#archives). |
 | **Opening logs… n/m** | Status-bar progress while the initial tail reads run — with dozens of large files that phase is what makes startup feel slow. If it drags, lower **Load at most N KB when opening** in Settings: 40 files × 2 MB initial window is 80 MB of reads. |
 
 Drag log files onto the window to add them to the current view.
@@ -300,11 +306,12 @@ Drag log files onto the window to add them to the current view.
 ### Keyboard
 
 ```
-Ctrl+F   Find in the current tab
-Ctrl+S   Save the workspace
-Ctrl+O   Open a workspace
-Ctrl+C   Copy the selected lines
-Ctrl+A   Select all
+Ctrl+F         Find in the current tab
+Ctrl+Shift+F   Browse and search the current log's archives
+Ctrl+S         Save the workspace
+Ctrl+O         Open a workspace
+Ctrl+C         Copy the selected lines
+Ctrl+A         Select all
 ```
 
 ---
@@ -544,6 +551,25 @@ That classifies known-tricky lines against every preset and prints PASS/FAIL —
 including the "INFO whose message says error" case above. Add a case there if you
 hit a line that colours wrong.
 
+Two more suites sit beside it, with the same PASS/FAIL output:
+
+```bash
+dotnet run --project tests\Integration
+```
+
+runs the features end to end with no window — files are written while the app's
+own logic tails them: filters, chips, find, rotation, the merged timeline, rules,
+alerts, the issue database, saving and reopening a workspace, archives. It needs
+only the .NET SDK and runs on Windows, macOS and Linux.
+
+```bash
+dotnet build LogLens -c Release
+dotnet run --project tests\UiSmoke -c Release
+```
+
+starts the built `LogLens.exe` and clicks through it (Windows only, and it moves the
+mouse while it runs).
+
 To generate NLog-shaped traffic to try it against:
 
 ```powershell
@@ -586,6 +612,76 @@ appears it follows the roll on its own — no re-pointing the tab at midnight.
 It also handles the other rotation styles: if the file is truncated in place or
 replaced, the tab resets and picks up the new content instead of going silent or
 showing garbage.
+
+---
+
+## Archives
+
+A live tab shows the end of today's file. Yesterday's is one click away: the
+**Archives** button on a file tab (or **Files ▸ Browse and search archives…**,
+`Ctrl+Shift+F`) lists that log's archived files and searches across all of them.
+
+```
+logs\
+  app.log                      <- the tab tails this
+  app.1.log                    <- found: numbered, beside the log
+  archive\
+    app.2026-08-13.log         <- found: sub-folder, same base name
+    app.2026-08-12.log
+    2026-07\app.log            <- found: two levels down
+    app-errors.2026-08-12.log  <- not listed: a different log's archive
+    app.2026-08-10.zip         <- not listed, but counted: compressed
+```
+
+**Finding them.** LogLens never reads your `NLog.config`; it works from the one thing
+every archive layout shares — the archive keeps the live file's base name. It looks
+beside the log for that name plus a number (`app.1.log`, `app_2026-08-14.log`,
+`app.log.3`), and up to two sub-folders down for that name with or without one. For
+a wildcard tab, every other match of the wildcard is an archive too: yesterday's
+`app-20260813.log` belongs to today's. The match is deliberately strict — after the
+base name, only digits and punctuation — so `app-errors.log` is never mistaken for
+an archive of `app.log`.
+
+If yours are named some other way (`app.Monday.log`) or live somewhere else, type the
+**Archive location** at the top of the window: a folder, or a path with `*`/`?`
+such as `archive\app.*.log`. Relative paths start at the log's own folder. It is
+saved per tab, in the workspace, so teammates get it too.
+
+**Opening one.** Double-click a file and it opens as a tab named
+`app.2026-08-13.log (archive)`, with the same chips, filters, find, copy and Editor
+button as any tab, classified by the same highlight rules. It is a snapshot, not a
+tail: no Pause, and Reload re-reads it. Close it with **Close archive** or
+Files ▸ Close current tab.
+
+**Searching them.** Type in the search box and press Enter. Every listed archive is
+read, newest first — or only the selected ones if you select two or more — plain
+text or regex, with hits arriving as each file finishes. Double-click a hit and the
+archive opens *at that line*. The search stops at 5,000 hits and says so; narrow the
+term rather than scroll that list.
+
+### What it costs
+
+Nothing, until you ask. Archives are not opened, listed or watched at startup or
+while tailing — the folder is listed when the Archives window opens, and files are
+read when you open or search one. Both happen on a background thread, so the live
+tabs keep scrolling while a search runs.
+
+Files are streamed, never loaded whole and never indexed, so memory stays flat
+however large the archive is: a search holds only its hits, a tab holds at most
+**Max lines per tab** (200k by default). An archive larger than that opens as a
+window — its last lines, or the lines around the hit you followed — and the status
+bar says which lines you are looking at. On a local SSD a search reads very roughly
+0.5–1 GB of log per second; over a network share, the share is the limit.
+
+### What archive tabs are not
+
+They are history, so they stay out of everything that is about *now*: no alerts, no
+sidebar error badge, nothing recorded in the issue database, not part of the merged
+timeline, and not saved in the workspace — they are gone when you close LogLens.
+
+Compressed archives (`.zip`, `.gz`, …) are not read. The window counts the ones it
+skipped so an apparently empty list explains itself; if you need them, turn off
+`enableArchiveFileCompression` or extract them first.
 
 ---
 
@@ -650,9 +746,13 @@ Being straight about the gaps:
 - **Alerts are local only.** It notifies *you*, on *this* machine, while it's
   running. It will not email, page, or post to Slack — if you need that, you need a
   server-side tool, not a desktop one.
-- **Not a big-file search engine.** It tails the last 2 MB and caps at 200k lines by
-  design. If you need to grep a 10 GB archive, use [klogg](https://github.com/variar/klogg)
+- **Not a big-file search engine.** A live tab tails the last 2 MB and caps at 200k
+  lines by design. [Archives](#archives) can be searched, but by reading them start
+  to finish each time — there is no index — and an archive tab shows one window of a
+  file, not all of it. That is fine for "when did this start happening last week";
+  if you routinely grep 10 GB archives, use [klogg](https://github.com/variar/klogg)
   — it indexes multi-gigabyte files with SIMD and will beat this comfortably.
+- **No compressed archives.** `.zip` and `.gz` archives are counted but not read.
 - **No column parsing.** LogExpert's columnizers split a line into sortable fields;
   LogLens treats a line as text plus a timestamp.
 - **No Windows EventLog.** [SnakeTail](https://github.com/snakefoot/snaketail-net)

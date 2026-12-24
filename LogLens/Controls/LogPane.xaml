@@ -70,8 +70,10 @@
                     <ToggleButton Content="Follow" Margin="0,0,4,0"
                                   IsChecked="{Binding FollowTail, Mode=TwoWay}"
                                   ToolTip="Auto-scroll as new lines arrive. Scrolling up turns this off; scrolling back to the bottom turns it on." />
+                    <!-- Nothing arrives in an archive, so there is nothing to pause. -->
                     <ToggleButton Content="Pause" Margin="0,0,4,0"
                                   IsChecked="{Binding Paused, Mode=TwoWay}"
+                                  Visibility="{Binding IsArchive, Converter={StaticResource BoolToVisInv}}"
                                   ToolTip="Hold incoming lines without losing them." />
                     <Button Content="Clear" Margin="0,0,4,0" Click="Clear_Click"
                             ToolTip="Clear the on-screen buffer. The file is untouched." />
@@ -148,6 +150,14 @@
                                       ToolTip="Case-sensitive filtering." />
                         <Button Content="Find" Click="ShowFind_Click"
                                 ToolTip="Find in this tab (Ctrl+F)." />
+                        <Button Content="Archives" Margin="4,0,0,0" Click="Archives_Click"
+                                AutomationProperties.AutomationId="OpenArchives"
+                                Visibility="{Binding SupportsArchives, Converter={StaticResource BoolToVis}}"
+                                ToolTip="List this log's archived files, open one, or search them all (Ctrl+Shift+F)." />
+                        <Button Content="Close archive" Margin="4,0,0,0" Click="CloseArchive_Click"
+                                AutomationProperties.AutomationId="CloseArchive"
+                                Visibility="{Binding IsArchive, Converter={StaticResource BoolToVis}}"
+                                ToolTip="Close this read-only archive tab. The file is untouched." />
                     </StackPanel>
                 </Grid>
             </Grid>

@@ -40,6 +40,28 @@ jobs:
       - name: Run checks
         run: dotnet run --project tests/RuleCheck -c Release
 
+      # The app's own view-models, wired the way a shell wires them, against real
+      # files written while they are tailed. No window, so it also runs on Linux.
+      - name: Run end-to-end scenarios
+        run: dotnet run --project tests/Integration -c Release
+
+      # The real LogLens.exe, driven through UI Automation: tail, open the Archives
+      # window, search, open a hit, close. Hosted Windows runners have a desktop
+      # session, which is all it needs.
+      - name: Run UI smoke test
+        run: dotnet run --project tests/UiSmoke -c Release -- LogLens/bin/Release/net10.0-windows/LogLens.exe ui-smoke-shots
+
+      # Screenshots of each stage - worth having when the smoke test goes red, and
+      # the only way to see the WPF window without a Windows machine.
+      - name: Upload UI smoke screenshots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-smoke-shots
+          path: ui-smoke-shots
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Publish portable exe
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: ./build.ps1

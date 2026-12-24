@@ -27,6 +27,7 @@ public sealed class LogSource : ObservableObject
 {
     private string _name = "";
     private string _path = "";
+    private string _archivePath = "";
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
@@ -39,6 +40,14 @@ public sealed class LogSource : ObservableObject
 
     /// <summary>Absolute path. May contain * or ? — the newest match is tailed.</summary>
     public string Path { get => _path; set { Set(ref _path, value); Raise(nameof(Name)); } }
+
+    /// <summary>
+    /// Where this log's archives are, when automatic discovery guesses wrong: a
+    /// folder, or a path whose file name may contain * or ?. Relative values are
+    /// taken from the log's own folder. Blank — the default, and what every
+    /// workspace written before this field existed loads as — means automatic.
+    /// </summary>
+    public string ArchivePath { get => _archivePath; set => Set(ref _archivePath, value ?? ""); }
 
     [JsonIgnore]
     public string DefaultName
@@ -53,7 +62,7 @@ public sealed class LogSource : ObservableObject
     /// <summary>This tab's chips, filters and follow, persisted with the workspace.</summary>
     public PaneState Pane { get; set; } = new();
 
-    public LogSource Clone() => new() { Name = _name, Path = _path };
+    public LogSource Clone() => new() { Name = _name, Path = _path, ArchivePath = _archivePath };
 }
 
 /// <summary>Live include/exclude filtering. Applied on top of the highlight rules.</summary>

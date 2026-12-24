@@ -23,6 +23,12 @@ public sealed class MainVm : ObservableObject, IDisposable
         _workspacePath = path;
         _ui = ui;
         LoadFromWorkspace();
+
+        // Restoring each pane's saved filters and chips goes through the same
+        // setters a user's click does, so loading alone would mark the workspace
+        // unsaved - a title with a star on it before anything was touched, and a
+        // pointless rewrite on the first auto-save tick. Open() resets it the same way.
+        _dirty = false;
     }
 
     /// <summary>Something a shell should show the user (message box, toast, status bar…).</summary>
