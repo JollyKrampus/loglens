@@ -160,10 +160,11 @@ internal static class Program
         if (open is null) return;
         Invoke(open);
 
-        var archives = WaitFor(() => WindowsOf(app).FirstOrDefault(w => ById(w, "TermBox") is not null), 15_000);
+        var archives = WaitFor(() => ArchivesWindowOf(app), 15_000);
         Check(archives is not null, "the Archives button opens the Archives window");
         if (archives is null) { Shot("no-archives-window"); return; }
-        Check(archives.Current.Name.Contains("app.log"), "…titled with the log it belongs to", archives.Current.Name);
+        Check(archives.Current.Name.Contains("app.log") && ById(archives, "TermBox") is not null,
+            "…titled with the log it belongs to", archives.Current.Name);
 
         var fileGrid = ById(archives, "FileGrid")!;
         Check(WaitFor(() => Named(fileGrid, "app.2026-08-12.log", exact: true), 15_000) is not null
@@ -226,8 +227,8 @@ internal static class Program
 
         // ---- the Archives window closes with its own close button --------------------
         if (archives.TryGetCurrentPattern(WindowPattern.Pattern, out var awp)) ((WindowPattern)awp).Close();
-        Check(WaitFor(() => WindowsOf(app).All(w => ById(w, "TermBox") is null) ? main : null, 10_000) is not null,
-            "the Archives window closes");
+        Check(WaitFor(() => ArchivesWindowOf(app) is null ? main : null, 10_000) is not null, "the Archives window closes");
+        Check(!app.HasExited && MainWindowOf(app) is not null, "…leaving the main window open");
     }
 
     // ---- UI Automation helpers ---------------------------------------------------------
@@ -252,7 +253,14 @@ internal static class Program
     }
 
     private static AutomationElement? MainWindowOf(Process app)
-        => WindowsOf(app).FirstOrDefault(w => Safe(() => w.Current.Name.StartsWith("LogLens") && ById(w, "TermBox") is null));
+        => WindowsOf(app).FirstOrDefault(w => Safe(() => w.Current.Name.StartsWith("LogLens")));
+
+    /// <summary>
+    /// By title, not by content: UI Automation reports an owned window underneath
+    /// its owner, so the main window "contains" everything the Archives window does.
+    /// </summary>
+    private static AutomationElement? ArchivesWindowOf(Process app)
+        => WindowsOf(app).FirstOrDefault(w => Safe(() => w.Current.Name.StartsWith("Archives")));
 
     private static AutomationElement? ById(AutomationElement root, string id)
         => Safe(() => root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id)));
