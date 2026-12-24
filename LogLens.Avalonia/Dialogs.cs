@@ -188,6 +188,23 @@ public sealed class SettingsWindow : Window
         var jiraKey = new TextBox { Text = settings.JiraProjectKey, Width = 120, HorizontalAlignment = HorizontalAlignment.Left };
         jiraKey.LostFocus += (_, __) => settings.JiraProjectKey = jiraKey.Text ?? "";
 
+        // Who the Issues window's triage button asks. An id this version does not
+        // know (a later version's, in a shared workspace) selects nothing and is
+        // left alone unless the user picks something.
+        var choices = TriageAssistant.Choices;
+        var assistant = new ComboBox
+        {
+            ItemsSource = choices.Select(c => c.Label).ToList(),
+            SelectedIndex = choices.ToList().FindIndex(c => c.Id == settings.TriageAssistant),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        assistant.SelectionChanged += (_, __) =>
+        {
+            if (assistant.SelectedIndex >= 0) settings.TriageAssistant = choices[assistant.SelectedIndex].Id;
+        };
+        var assistantPath = new TextBox { Text = settings.TriageAssistantPath, Watermark = "empty: find copilot or claude on PATH" };
+        assistantPath.LostFocus += (_, __) => settings.TriageAssistantPath = assistantPath.Text ?? "";
+
         var close = new Button { Content = "Close", IsCancel = true, MinWidth = 80 };
         close.Click += (_, __) => Close();
 
@@ -204,6 +221,10 @@ public sealed class SettingsWindow : Window
         panel.Children.Add(jiraUrl);
         panel.Children.Add(Ui.Label("Jira project key"));
         panel.Children.Add(jiraKey);
+        panel.Children.Add(Ui.Label("Triage assistant (the ✨ button in Issues)"));
+        panel.Children.Add(assistant);
+        panel.Children.Add(Ui.Label("Assistant path"));
+        panel.Children.Add(assistantPath);
         panel.Children.Add(Ui.Buttons(close));
 
         Content = new Border { Padding = new Thickness(16), Child = panel };

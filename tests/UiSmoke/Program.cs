@@ -89,6 +89,7 @@ internal static class Program
         ws.Settings.PollIntervalMs = 100;
         ws.Settings.CheckForUpdates = false;     // no network from a test
         ws.Alerts.Enabled = false;               // no tray balloon over the screenshots
+        ws.Settings.TriageAssistant = "off";     // the runner may or may not have a CLI; the rules always answer
         var prod = ws.Views.First(v => v.Name == "Prod");
         prod.Sources.Add(new LogSource { Path = live });
         ws.ActiveViewId = prod.Id;
@@ -122,6 +123,8 @@ internal static class Program
                 newErrors = new StreamReader(fs).ReadToEnd();
             }
             Check(newErrors.Length == 0, "the session logged no handled or unhandled errors", newErrors);
+
+            McpOverStdio(exe, Path.Combine(appDir, "loglens.issues.db"));
         }
         finally
         {
@@ -229,6 +232,115 @@ internal static class Program
         if (archives.TryGetCurrentPattern(WindowPattern.Pattern, out var awp)) ((WindowPattern)awp).Close();
         Check(WaitFor(() => ArchivesWindowOf(app) is null ? main : null, 10_000) is not null, "the Archives window closes");
         Check(!app.HasExited && MainWindowOf(app) is not null, "…leaving the main window open");
+
+        Triage(app, main, live);
+    }
+
+    /// <summary>
+    /// The triage button, in the real Issues window. The assistant is switched off in
+    /// this workspace, so the answer is LogLens's own and the same on every run.
+    /// </summary>
+    private static void Triage(Process app, AutomationElement main, string live)
+    {
+        // Three errors stamped now: new, repeating, and in the Prod view.
+        var now = DateTime.Now;
+        Append(live, Enumerable.Range(0, 3).Select(i =>
+            $"{now.AddSeconds(i - 5):yyyy-MM-dd HH:mm:ss.ffff}|ERROR|Acme.Web|Checkout failed for order {9000 + i}"));
+        Check(WaitFor(() => ById(main, "Lines") is { } p ? Named(p, "Checkout failed for order 9002") : null, 10_000) is not null,
+            "three fresh errors arrive in the live log");
+
+        var tools = Named(main, "Tools", exact: true);
+        Check(tools is not null, "the Tools menu is there");
+        if (tools is null) return;
+        ((ExpandCollapsePattern)tools.GetCurrentPattern(ExpandCollapsePattern.Pattern)).Expand();
+
+        var item = WaitFor(() => ById(main, "IssuesMenu"), 10_000);
+        Check(item is not null, "…and offers Issues");
+        if (item is null) return;
+
+        // The Issues window is modal, so the click that opens it does not return
+        // until it closes: make it from another thread and get on with the test.
+        _ = Task.Run(() => { try { Invoke(item); } catch { /* the window closing ends the call */ } });
+
+        var issues = WaitFor(() => WindowsOf(app).FirstOrDefault(w => Safe(() => w.Current.Name == "Issues")), 15_000);
+        Check(issues is not null, "Tools ▸ Issues opens the Issues window");
+        if (issues is null) return;
+
+        Check(WaitFor(() => Named(issues, "Checkout failed for order"), 10_000) is not null, "the three errors are listed as one issue");
+        Check(Named(issues, "Fix now", exact: true) is not null, "its row already shows LogLens's verdict: Fix now");
+
+        var rowButton = ById(issues, "TriageRow");
+        Check(rowButton is not null, "every row has a triage button");
+        if (rowButton is not null)
+        {
+            Invoke(rowButton);
+
+            string Text() => ById(issues, "TriageText") is { } t && t.TryGetCurrentPattern(ValuePattern.Pattern, out var vp)
+                ? ((ValuePattern)vp).Current.Value : "";
+            Check(WaitFor(() => Text().Contains("Fix now") ? issues : null, 15_000) is not null,
+                "pressing it selects the issue and shows the verdict with its reasons", Text());
+            Check(Text().Contains("LogLens rules") && Text().Contains("production view"),
+                "…saying who decided and why", Text());
+
+            var apply = ById(issues, "ApplyTriageButton");
+            Check(apply is not null && apply.Current.Name == "Copy fix prompt" && apply.Current.IsEnabled,
+                "the action button offers what the verdict calls for", apply?.Current.Name ?? "(missing)");
+        }
+
+        Shot("4-issues-triage");
+
+        if (issues.TryGetCurrentPattern(WindowPattern.Pattern, out var iwp)) ((WindowPattern)iwp).Close();
+        Check(WaitFor(() => WindowsOf(app).All(w => Safe(() => w.Current.Name != "Issues")) ? main : null, 10_000) is not null,
+            "the Issues window closes");
+    }
+
+    /// <summary>
+    /// "LogLens.exe --mcp": the same exe as a Model Context Protocol server, driven
+    /// the way Copilot or Claude drives it - redirected pipes, one JSON message per
+    /// line. Worth checking against the real exe because it is a GUI-subsystem
+    /// program: nothing but running it shows that it answers on standard output,
+    /// opens no window, and exits when the client hangs up.
+    /// </summary>
+    private static void McpOverStdio(string exe, string db)
+    {
+        var psi = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        psi.ArgumentList.Add("--mcp");
+        psi.ArgumentList.Add("--db");
+        psi.ArgumentList.Add(db);
+
+        using var server = Process.Start(psi)!;
+        try
+        {
+            var reading = server.StandardOutput.ReadToEndAsync();
+            server.StandardInput.Write(
+                "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}\n" +
+                "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n" +
+                "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_issues\",\"arguments\":{}}}\n");
+            server.StandardInput.Close();
+
+            Check(server.WaitForExit(30_000), "LogLens.exe --mcp exits when its client closes the pipe");
+            if (!server.HasExited) return;
+            Eq(server.ExitCode, 0, "…with a clean exit code");
+
+            var replies = reading.GetAwaiter().GetResult().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Eq(replies.Length, 2, "it answers two requests with two lines on standard output");
+            if (replies.Length < 2) return;
+            Check(replies[0].Contains("\"name\":\"loglens\"") && replies[0].Contains("\"protocolVersion\":\"2025-06-18\""),
+                "the first is the MCP handshake", replies[0]);
+            Check(replies[1].Contains("Checkout failed for order") && replies[1].Contains("fix-now"),
+                "the second lists the issue the window just showed, with its verdict", replies[1]);
+        }
+        finally
+        {
+            if (!server.HasExited) { try { server.Kill(true); } catch { } }
+        }
     }
 
     // ---- UI Automation helpers ---------------------------------------------------------

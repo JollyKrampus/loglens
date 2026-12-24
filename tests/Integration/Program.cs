@@ -35,6 +35,9 @@ internal static partial class Program
         Scenario("Highlight rules and presets", RulesAndPresets);
         Scenario("Alerts", Alerts);
         Scenario("The issue database and Jira tickets", IssuesAndJira);
+        Scenario("Triage: the rules", TriageRules);
+        Scenario("Triage: asking Copilot or Claude", TriageWithAnAssistant);
+        Scenario("Triage: the MCP server", TriageOverMcp);
         Scenario("Workspaces: save, reopen, manage views", WorkspaceRoundTrip);
         Scenario("Archives: browse, search, open", Archives);
         Scenario("Archives stay out of everything live", ArchiveIsolation);

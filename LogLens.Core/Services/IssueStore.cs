@@ -53,6 +53,13 @@ public sealed class LogIssue
     public DateTime FirstSeenLocal => DateTime.SpecifyKind(FirstSeenUtc, DateTimeKind.Utc).ToLocalTime();
     public DateTime LastSeenLocal => DateTime.SpecifyKind(LastSeenUtc, DateTimeKind.Utc).ToLocalTime();
     public bool IsFiled => !string.IsNullOrWhiteSpace(JiraKey);
+
+    /// <summary>
+    /// LogLens's own triage verdict as of now, for a grid column. Computed, never
+    /// stored: it depends on how long ago the issue was last seen, so a stored one
+    /// would be stale by the time it was read.
+    /// </summary>
+    public string TriageLabel => IssueTriage.Assess(this, DateTime.UtcNow).Label;
 }
 
 /// <summary>
@@ -367,6 +374,26 @@ public sealed class IssueStore : IDisposable
             using var r = cmd.ExecuteReader();
             while (r.Read()) list.Add(ReadIssue(r));
             return list;
+        }
+    }
+
+    /// <summary>One issue by its key, or null. Ignored and ticketed rows included.</summary>
+    public LogIssue? Get(string hash, string view)
+    {
+        lock (_gate)
+        {
+            using var c = Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText =
+                "SELECT hash, view, severity, title, signature, exception_type, faulting_method, logger, " +
+                "       sample_line, sample_detail, count, first_seen_utc, last_seen_utc, sources, " +
+                "       jira_key, notes, ignored " +
+                "FROM issues WHERE hash = $h AND view = $view";
+            cmd.Parameters.AddWithValue("$h", hash);
+            cmd.Parameters.AddWithValue("$view", view);
+
+            using var r = cmd.ExecuteReader();
+            return r.Read() ? ReadIssue(r) : null;
         }
     }
 

@@ -11,6 +11,8 @@ public partial class SettingsWindow : Window
     {
         InitializeComponent();
         _settings = settings;
+        AssistantBox.ItemsSource = Services.TriageAssistant.Choices
+            .Select(c => new KeyValuePair<string, string>(c.Id, c.Label)).ToList();
         DataContext = settings;   // edits apply live; there's nothing here worth a Cancel
     }
 
