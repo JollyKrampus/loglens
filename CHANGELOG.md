@@ -6,6 +6,8 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
 
 ## Unreleased
 
+## 1.5.5 — 2026-12-24
+
 ### Added
 - **Archives: browse and search a log's rolled-over files.** The new **Archives**
   button on every file tab (also Files ▸ Browse and search archives…,
