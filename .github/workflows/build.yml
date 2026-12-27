@@ -269,18 +269,27 @@ jobs:
           URL: ${{ steps.release.outputs.url }}
         run: |
           Invoke-WebRequest https://aka.ms/wingetcreate/latest -OutFile wingetcreate.exe
-          # The repo keeps only the current version's manifests, as before.
           $root = 'packaging/winget/manifests/j/JollyKrampus/LogLens'
-          Remove-Item "$root/*" -Recurse -Force
+          $rel = "manifests/j/JollyKrampus/LogLens/$env:VERSION"
+          # Written to a scratch folder first and moved in only once it is known
+          # good. The old manifests used to be deleted before wingetcreate ran, so
+          # when it failed (v1.5.6: the package was not in winget-pkgs yet) the
+          # pull request below removed the only manifests the repo had - the very
+          # files the first, by-hand submission needs.
+          $fresh = Join-Path $env:RUNNER_TEMP 'winget-out'
           # update starts from the newest version already in winget-pkgs, so the
           # description and tags carry over and only the version, URL and hash move.
-          ./wingetcreate.exe update JollyKrampus.LogLens --version $env:VERSION --urls $env:URL --out packaging/winget
+          ./wingetcreate.exe update JollyKrampus.LogLens --version $env:VERSION --urls $env:URL --out $fresh
           if ($LASTEXITCODE -ne 0) { throw "wingetcreate update failed ($LASTEXITCODE)" }
 
           # wingetcreate hashes its own download; refuse to submit if that is not
           # the file the release's checksum describes.
-          $installer = Get-Content "$root/$env:VERSION/JollyKrampus.LogLens.installer.yaml" -Raw
+          $installer = Get-Content "$fresh/$rel/JollyKrampus.LogLens.installer.yaml" -Raw
           if ($installer -notmatch "InstallerSha256:\s*$env:HASH") { throw "winget hash does not match SHA256SUMS.txt" }
+
+          # The repo keeps only the current version's manifests, as before.
+          Remove-Item "$root/*" -Recurse -Force
+          Copy-Item "$fresh/$rel" "$root/$env:VERSION" -Recurse
 
       - name: Submit to winget
         if: steps.token.outputs.ok
