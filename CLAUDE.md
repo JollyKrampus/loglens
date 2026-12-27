@@ -229,7 +229,10 @@ history — nearly every "Fix what the review confirmed" commit adds one.
    job only warns. If the job goes red, the winget submission didn't happen: run
    `wingetcreate submit packaging/winget/manifests/j/JollyKrampus/LogLens/<version>`
    by hand. `wingetcreate update` starts from what winget-pkgs already has, so it
-   can't run until the first submission (1.5.4) is merged there.
+   can't run until a first submission is merged there — still not done as of
+   1.5.6. Until then the job goes red at the winget step, its PR carries the
+   Scoop update only, and the manifests under `packaging/winget` stay at the
+   version last written by hand.
 
 CI does the rest: three jobs — `build-windows` (always builds + runs checks; publishes
 the exe and `SHA256SUMS.txt` only on a tag or manual run), `build-macos` (tag/manual
