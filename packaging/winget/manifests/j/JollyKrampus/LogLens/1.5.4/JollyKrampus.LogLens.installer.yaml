@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.28.0.schema.json
 PackageIdentifier: JollyKrampus.LogLens
 PackageVersion: 1.5.4
 InstallerType: portable
@@ -10,4 +10,4 @@ Installers:
   InstallerUrl: https://github.com/JollyKrampus/loglens/releases/download/v1.5.4/LogLens.exe
   InstallerSha256: 8D19118C5F456ED4A32B834D7B7BA1ED7A9F1E41D8FD3C9CB6587A29825CE03A
 ManifestType: installer
-ManifestVersion: 1.6.0
+ManifestVersion: 1.28.0
