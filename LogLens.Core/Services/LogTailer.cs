@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO;
 using System.Text;
 
@@ -23,6 +24,17 @@ public sealed record TailBatch(IReadOnlyList<string> Lines, bool Rewound, string
 ///    one (a binary file, a single-line JSON dump that keeps growing) took memory
 ///    without limit; and a line of many megabytes was handed whole to the list to
 ///    measure and draw. Both could take a machine down.
+///  - Costs little while nothing happens. A workspace can hold a hundred files, and
+///    each poll is a file open - on a share, a round trip, and on a work machine one
+///    more thing for the virus scanner to look at. So a file that has been quiet for
+///    <see cref="QuietAfterMs"/> is looked at every <see cref="QuietIntervalMs"/>
+///    instead of every tick, a wildcard's folder is listed at most once every
+///    <see cref="WildcardRelistMs"/>, tailers do not all fire on the same tick, and
+///    the read buffers are pooled (each is big enough to land on the large object
+///    heap, and one pair per poll per busy file was a steady stream of that).
+///    What it does NOT do is ask the folder for the file's size before opening it:
+///    for a file the logger keeps open, Windows reports a stale size until the
+///    handle closes, and the tail would simply stop.
 /// </summary>
 public sealed class LogTailer : IDisposable
 {
@@ -42,6 +54,9 @@ public sealed class LogTailer : IDisposable
     private bool _pendingCr;
     private bool _primed;
     private string? _lastError;
+    private long _lastActivity = Environment.TickCount64;
+    private long _lastLook;
+    private long _lastListed;
 
     public event Action<TailBatch>? Batch;
     public event Action<string?>? StatusChanged;
@@ -68,6 +83,31 @@ public sealed class LogTailer : IDisposable
             ? line
             : string.Concat(line.AsSpan(0, MaxLineChars), TruncationNote(line.Length - MaxLineChars));
 
+    /// <summary>A file with nothing new for this long is polled at the quiet rate.</summary>
+    public int QuietAfterMs { get; set; } = 10_000;
+
+    /// <summary>
+    /// How often a quiet file is looked at; 0 means every tick. Set by the tab to half
+    /// the merge window: the merged timeline assumes every source delivers within the
+    /// window, and a quiet file that wakes up later than that forces a full re-sort.
+    /// </summary>
+    public int QuietIntervalMs { get; set; }
+
+    /// <summary>
+    /// A wildcard's folder is listed again at most this often. Listing on every tick
+    /// was a whole directory read four times a second per wildcard tab; on a share
+    /// holding months of logs that is most of what LogLens did. A roll to a new file
+    /// is therefore noticed up to a second late.
+    /// </summary>
+    public const int WildcardRelistMs = 1000;
+
+    /// <summary>
+    /// The most lines handed over at once. The rest of a big read follows on the next
+    /// tick, so a tab trims as it goes and never holds a whole large file's lines at
+    /// the same moment (the limit used to be 500,000).
+    /// </summary>
+    public const int MaxBatchLines = 50_000;
+
     public LogTailer(string pathSpec, int initialTailBytes)
     {
         _pathSpec = pathSpec;
@@ -76,7 +116,9 @@ public sealed class LogTailer : IDisposable
 
     public void Start(int pollMs)
     {
-        _timer = new Timer(_ => _ = PollAsync(), null, 0, pollMs);
+        // Not all at once: a workspace's files would otherwise be opened, and their
+        // first two megabytes read, on the same tick.
+        _timer = new Timer(_ => _ = PollAsync(), null, Random.Shared.Next(0, Math.Clamp(pollMs, 1, 500)), pollMs);
     }
 
     public void SetInterval(int pollMs) => _timer?.Change(0, pollMs);
@@ -94,6 +136,8 @@ public sealed class LogTailer : IDisposable
             _dropped = 0;
             _pendingCr = false;
             _resolvedPath = null;
+            _lastListed = 0;
+            _lastActivity = Environment.TickCount64;
         }
         finally { _gate.Release(); }
 
@@ -105,9 +149,30 @@ public sealed class LogTailer : IDisposable
         if (_cts.IsCancellationRequested) return;
         if (!await _gate.WaitAsync(0)) return;   // a slow read is still running; skip this tick
 
+        byte[]? buffer = null;
+        char[]? chars = null;
+
         try
         {
-            var path = PathResolver.Resolve(_pathSpec);
+            long now = Environment.TickCount64;
+            if (QuietIntervalMs > 0 && now - _lastActivity > QuietAfterMs && now - _lastLook < QuietIntervalMs)
+                return;
+            _lastLook = now;
+
+            string? path;
+            // File.Exists: the file a wildcard resolved to can be renamed away between
+            // listings, and that must read as a roll, not flash "File not found".
+            if (_resolvedPath is not null && PathResolver.IsWildcard(_pathSpec)
+                && now - _lastListed < WildcardRelistMs && File.Exists(_resolvedPath))
+            {
+                path = _resolvedPath;
+            }
+            else
+            {
+                path = PathResolver.Resolve(_pathSpec);
+                _lastListed = now;
+            }
+
             if (path is null)
             {
                 SetError($"No file matches {_pathSpec}");
@@ -181,14 +246,16 @@ public sealed class LogTailer : IDisposable
 
             fs.Seek(_position, SeekOrigin.Begin);
 
+            const int chunk = 1 << 16;
             var lines = new List<string>();
-            var buffer = new byte[1 << 16];
-            var chars = new char[_encoding.GetMaxCharCount(buffer.Length)];
+            buffer = ArrayPool<byte>.Shared.Rent(chunk);
+            chars = ArrayPool<char>.Shared.Rent(_encoding.GetMaxCharCount(chunk));
             long remaining = length - _position;
+            _lastActivity = now;
 
             while (remaining > 0)
             {
-                int want = (int)Math.Min(buffer.Length, remaining);
+                int want = (int)Math.Min(chunk, remaining);
                 int read = await fs.ReadAsync(buffer.AsMemory(0, want), _cts.Token);
                 if (read <= 0) break;
                 remaining -= read;
@@ -196,8 +263,8 @@ public sealed class LogTailer : IDisposable
                 int charCount = _decoder!.GetChars(buffer, 0, read, chars, 0);
                 Consume(chars.AsSpan(0, charCount), lines);
 
-                // A single enormous append shouldn't freeze the UI thread later.
-                if (lines.Count > 500_000) break;
+                // The rest comes on the next tick (see MaxBatchLines).
+                if (lines.Count > MaxBatchLines) break;
             }
 
             _position = fs.Position;
@@ -210,12 +277,17 @@ public sealed class LogTailer : IDisposable
                 Batch?.Invoke(new TailBatch(lines, rewound, path));
         }
         catch (OperationCanceledException) { }
-        catch (FileNotFoundException) { SetError("File not found"); }
-        catch (DirectoryNotFoundException) { SetError("Folder not found"); }
+        catch (FileNotFoundException) { _lastListed = 0; SetError("File not found"); }
+        catch (DirectoryNotFoundException) { _lastListed = 0; SetError("Folder not found"); }
         catch (IOException ex) { SetError(ex.Message); }
         catch (UnauthorizedAccessException) { SetError("Access denied"); }
         catch (Exception ex) { SetError(ex.Message); }
-        finally { _gate.Release(); }
+        finally
+        {
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer);
+            if (chars is not null) ArrayPool<char>.Shared.Return(chars);
+            _gate.Release();
+        }
     }
 
     /// <summary>Split on \n, tolerate \r\n and bare \r, buffer the tail fragment.</summary>

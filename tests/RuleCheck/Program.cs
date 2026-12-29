@@ -395,6 +395,7 @@ internal static class Program
             "got: " + string.Join(" | ", actual[^2..]));
 
         CheckMergedTabLive();
+        CheckMergedReseedIsBounded();
     }
 
     /// <summary>
@@ -409,6 +410,54 @@ internal static class Program
     /// flush ticks see every held line as old at once — the outcome cannot depend on
     /// where a 200 ms timer tick happened to fall between two tailers' polls.
     /// </summary>
+    /// <summary>
+    /// Switching the merged timeline on seeds it from what the tabs hold. It used to
+    /// gather and copy every line of every tab before trimming to the cap, which for
+    /// a big view was gigabytes at once. It must end up with exactly the newest
+    /// cap's worth, in order - the same answer, reached without the pile.
+    /// </summary>
+    private static void CheckMergedReseedIsBounded()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "loglens-reseed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var ui = new PumpedUi();
+            var settings = new AppSettings { PollIntervalMs = 40, InitialTailKb = 0, MaxLines = 1000 };
+            var def = new ViewDef { Name = "Big", ShowMergedTimeline = false };
+            const int perFile = 2500;
+            var t0 = new DateTime(2026, 8, 14, 9, 0, 0);
+            for (int f = 0; f < 3; f++)
+            {
+                var path = Path.Combine(dir, $"svc{f}.log");
+                File.WriteAllLines(path, Enumerable.Range(0, perFile).Select(i => $"{t0.AddSeconds(i):yyyy-MM-dd HH:mm:ss.fff} INFO svc{f} line {i}"));
+                def.Sources.Add(new LogSource { Path = path });
+            }
+
+            using var view = new ViewVm(def, settings, HighlightRule.Defaults, ui);
+            view.StartAll();
+            WaitFor(() => { ui.Pump(); return view.FileTabs.All(t => t.IsPrimed && t.TotalLines > 0 && t.Buffer[^1].Text.EndsWith($"line {perFile - 1}")); },
+                TimeSpan.FromSeconds(8));
+            int held = view.FileTabs.Sum(t => t.TotalLines);
+
+            def.ShowMergedTimeline = true;
+            ui.Pump();
+            var merged = view.Merged;
+            var buf = merged?.Buffer ?? [];
+
+            Report(merged is not null && buf.Count == 1000, "a merged timeline seeded from full tabs holds its cap, no more",
+                $"{buf.Count} lines from {held} held");
+            Report(buf.Count == 1000 && view.FileTabs.All(t => buf.Any(l => l.Text == t.Buffer[^1].Text))
+                   && buf[0].Timestamp >= t0.AddSeconds(perFile - 340),
+                "…the newest of every file, and nothing older than the newest thousand",
+                buf.Count > 0 ? $"oldest {buf[0].Timestamp:HH:mm:ss}" : "");
+            Report(buf.Count == 1000 && buf.Zip(buf.Skip(1)).All(p => p.First.Timestamp <= p.Second.Timestamp)
+                   && buf[0].Number == 1 && buf[^1].Number == 1000,
+                "…in time order, numbered from one", "");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { /* best effort */ } }
+    }
+
     private static void CheckMergedTabLive()
     {
         var dir = Path.Combine(Path.GetTempPath(), $"loglens-merge-{Guid.NewGuid():N}");
@@ -2537,6 +2586,7 @@ internal static class Program
         CheckMultiByteAcrossReadBoundary(dir);
         CheckPartialLineHeldBack(dir);
         CheckLineLengthCap(dir);
+        CheckQuietFileAndBatches(dir);
         CheckWildcardRoll(dir);
         CheckRenameRotation(dir);
 
@@ -2564,6 +2614,51 @@ internal static class Program
         Report(ok, "a UTF-8 character split across the 64 KB read boundary decodes intact",
             $"got {lines.Count} lines, first ends '{(lines.Count > 0 ? lines[0][^Math.Min(3, lines[0].Length)..] : "")}', "
             + $"error={error ?? "none"}");
+    }
+
+    /// <summary>
+    /// A file nobody is writing to is polled less often - with a hundred files open
+    /// that is most of the file opens LogLens makes - but it must still be noticed
+    /// when it speaks, and be back at the normal rate at once. And a read larger
+    /// than one batch must arrive complete and in order, in more than one piece.
+    /// </summary>
+    private static void CheckQuietFileAndBatches(string dir)
+    {
+        var quiet = Path.Combine(dir, "quiet.log");
+        File.WriteAllText(quiet, "one\n");
+        var got = new List<string>();
+        using (var tailer = new LogTailer(quiet, 0) { QuietAfterMs = 300, QuietIntervalMs = 500 })
+        {
+            tailer.Batch += b => { lock (got) got.AddRange(b.Lines); };
+            tailer.Start(40);
+            WaitFor(() => { lock (got) return got.Count == 1; }, TimeSpan.FromSeconds(2));
+            Thread.Sleep(900);
+            File.AppendAllText(quiet, "two\n");
+            WaitFor(() => { lock (got) return got.Count == 2; }, TimeSpan.FromSeconds(3));
+            int afterWake; lock (got) afterWake = got.Count;
+            File.AppendAllText(quiet, "three\n");
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            WaitFor(() => { lock (got) return got.Count == 3; }, TimeSpan.FromSeconds(3));
+            lock (got)
+            {
+                Report(afterWake == 2, "a file that had gone quiet is still picked up when it changes", $"{afterWake} line(s)");
+                Report(got.Count == 3 && sw.ElapsedMilliseconds < 400, "…and is polled at the normal rate again straight away", $"{sw.ElapsedMilliseconds} ms");
+            }
+        }
+
+        var bulk = Path.Combine(dir, "bulk.log");
+        int many = LogTailer.MaxBatchLines * 2 + 500;
+        File.WriteAllLines(bulk, Enumerable.Range(0, many).Select(i => $"row {i}"));
+        int count = 0, biggest = 0; string? last = null;
+        using (var tailer = new LogTailer(bulk, 0))
+        {
+            tailer.Batch += b => { lock (got) { count += b.Lines.Count; biggest = Math.Max(biggest, b.Lines.Count); if (b.Lines.Count > 0) last = b.Lines[^1]; } };
+            tailer.Start(40);
+            WaitFor(() => { lock (got) return count == many; }, TimeSpan.FromSeconds(10));
+            lock (got)
+                Report(count == many && biggest < many && last == $"row {many - 1}",
+                    "a read larger than one batch arrives complete, in order, in pieces", $"{count} of {many}, largest batch {biggest}");
+        }
     }
 
     /// <summary>

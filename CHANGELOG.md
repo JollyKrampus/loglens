@@ -16,6 +16,17 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
   100,000 characters of any one line and ends it with a note saying how many more
   there were. Lines in archives are cut the same way, so a search term that only
   occurs past that point in a line is not found.
+- **Switching the merged timeline on for a big view could take the machine down.**
+  It gathered and copied every line of every file in the view before trimming to
+  the line limit: twenty full tabs meant four million lines copied to keep
+  200,000. It now takes only the newest lines it will keep.
+- **Less work while nothing is happening.** A file with nothing new for ten seconds
+  is checked at half the merge window (every 500 ms by default) instead of on every
+  poll, and is back at full speed the moment it changes. A wildcard's folder is
+  listed once a second instead of on every poll, so a roll to a new file can be
+  noticed up to a second later. Files are no longer all opened on the same tick at
+  startup, the read buffers are reused, and a very large read arrives in pieces of
+  50,000 lines so a tab trims as it goes.
 
 ## 1.5.6 — 2026-12-24
 

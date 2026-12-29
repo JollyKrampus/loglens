@@ -119,10 +119,7 @@ public sealed class MergedTab : LogPaneVm
         _nextNumber = 1;
         ResetBuffer();
 
-        var gathered = new List<(LogTab Tab, LogLine Line)>();
-        foreach (var tab in _sources)
-            foreach (var line in tab.Buffer)
-                gathered.Add((tab, line));
+        var gathered = NewestAcrossSources(Math.Max(1000, Settings.MaxLines));
 
         gathered.Sort(static (a, b) =>
         {
@@ -141,6 +138,48 @@ public sealed class MergedTab : LogPaneVm
 
         if (built.Count > 0) _lastReleased = built[^1].Timestamp;
         UpdateStatus();
+    }
+
+    /// <summary>
+    /// The newest <paramref name="cap"/> lines across every source, in no particular
+    /// order - all this tab will keep anyway.
+    ///
+    /// This used to gather EVERY line of every source, sort the lot and copy each one
+    /// before trimming to the cap. Twenty files at 200,000 lines each is four million
+    /// lines gathered and four million copies made in one go, on the UI thread, to
+    /// keep 200,000: switching the merged timeline on for a big view took gigabytes
+    /// for a moment, and on one machine that moment took Windows down with it.
+    ///
+    /// So the sources are walked backwards from their ends together, always taking
+    /// the latest line on offer, and the walk stops at the cap. It trusts each file
+    /// to be in time order, which a log nearly always is; where one is not, the pick
+    /// is slightly off at the old edge and the caller's sort still orders the result.
+    /// </summary>
+    private List<(LogTab Tab, LogLine Line)> NewestAcrossSources(int cap)
+    {
+        var picked = new List<(LogTab Tab, LogLine Line)>();
+        var ends = new PriorityQueue<(LogTab Tab, int Index), LogLine>(LatestFirst.Instance);
+
+        foreach (var tab in _sources)
+        {
+            int last = tab.Buffer.Count - 1;
+            if (last >= 0) ends.Enqueue((tab, last), tab.Buffer[last]);
+        }
+
+        while (picked.Count < cap && ends.TryDequeue(out var at, out var line))
+        {
+            picked.Add((at.Tab, line));
+            if (at.Index > 0) ends.Enqueue((at.Tab, at.Index - 1), at.Tab.Buffer[at.Index - 1]);
+        }
+
+        return picked;
+    }
+
+    /// <summary>Later timestamp first; a line with none counts as oldest, as in the sort.</summary>
+    private sealed class LatestFirst : IComparer<LogLine>
+    {
+        public static readonly LatestFirst Instance = new();
+        public int Compare(LogLine? a, LogLine? b) => Nullable.Compare(b?.Timestamp, a?.Timestamp);
     }
 
     /// <summary>
