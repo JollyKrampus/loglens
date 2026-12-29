@@ -102,8 +102,17 @@ public sealed class LogTab : LogPaneVm
             // progress it still counts as "finished loading".
             if (m is not null) IsPrimed = true;
         });
+        _tailer.QuietIntervalMs = QuietInterval();
         _tailer.Start(Settings.PollIntervalMs);
     }
+
+    /// <summary>
+    /// How often a file with nothing new is looked at: half the merge window, and
+    /// never faster than the ordinary poll. Half, because the merged timeline holds
+    /// lines for one window on the assumption that every source reports within it.
+    /// </summary>
+    private int QuietInterval()
+        => Math.Max(Settings.PollIntervalMs, Math.Min(2000, Settings.MergeWindowMs / 2));
 
     public override void ReloadFromDisk() => _ = _tailer?.ReloadAsync();
 
@@ -115,6 +124,9 @@ public sealed class LogTab : LogPaneVm
 
     private void OnSettingsChanged(object? s, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(AppSettings.PollIntervalMs) or nameof(AppSettings.MergeWindowMs) && _tailer is not null)
+            _tailer.QuietIntervalMs = QuietInterval();
+
         if (e.PropertyName == nameof(AppSettings.PollIntervalMs))
             _tailer?.SetInterval(Settings.PollIntervalMs);
         else if (e.PropertyName == nameof(AppSettings.MaxLines))

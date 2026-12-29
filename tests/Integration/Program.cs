@@ -32,6 +32,7 @@ internal static partial class Program
         Scenario("Pause, clear, reload and the line cap", PauseClearReloadAndCap);
         Scenario("Missing files, truncation, rotation and rolling names", RotationAndMissingFiles);
         Scenario("Lines too long to keep whole", OversizedLines);
+        Scenario("A big view, and files that have gone quiet", BigViewAndQuietFiles);
         Scenario("The merged timeline", MergedTimeline);
         Scenario("Highlight rules and presets", RulesAndPresets);
         Scenario("Alerts", Alerts);
@@ -405,6 +406,70 @@ internal static partial class Program
         Check(raw.TotalLines == 2 && raw.Buffer[0].Text.Length < cap + 200 && raw.Buffer[1].Text.EndsWith("a real line"),
             "the 2.5 million characters before it were kept as one capped line",
             raw.TotalLines > 0 ? $"{raw.Buffer[0].Text.Length:N0} characters" : "");
+    }
+
+    /// <summary>
+    /// Switching the merged timeline on for a view whose tabs are full used to copy
+    /// every line of every file before trimming. It must take only what it keeps.
+    /// And a file nobody is writing to is looked at less often, but still wakes up.
+    /// </summary>
+    private static void BigViewAndQuietFiles()
+    {
+        using var tmp = new TempDir();
+        using var shell = new Shell(tmp.Root);
+        var dev = shell.View("Dev");
+        dev.Def.ShowMergedTimeline = false;
+        shell.Vm.Settings.MaxLines = 1000;
+
+        const int perFile = 2500;
+        var tabs = new List<LogTab>();
+        for (int f = 0; f < 3; f++)
+        {
+            var path = tmp.PathOf($"logs/svc{f}.log");
+            Log.Append(path, Enumerable.Range(0, perFile).Select(i => Log.At(i, "INFO", $"svc{f} line {i}")));
+            tabs.Add(dev.AddSource(new LogSource { Path = path }));
+        }
+        Check(shell.Wait(() => tabs.All(t => t.IsPrimed && t.TotalLines > 0 && t.Buffer[^1].Text.EndsWith($"line {perFile - 1}"))),
+            "three full tabs", string.Join(",", tabs.Select(t => t.TotalLines)));
+        int held = tabs.Sum(t => t.TotalLines);
+
+        dev.Def.ShowMergedTimeline = true;
+        var merged = dev.Merged!;
+        shell.Ui.Pump();
+        Eq(merged.TotalLines, 1000, $"the merged timeline takes its cap, not all {held} lines the tabs hold");
+        Check(tabs.All(t => merged.Buffer.Any(l => l.Text == t.Buffer[^1].Text)), "…with the newest line of every file in it");
+        Check(merged.Buffer[0].Timestamp >= Log.T0.AddSeconds(perFile - 340),
+            "…and nothing older than the newest thousand", $"{merged.Buffer[0].Timestamp:HH:mm:ss}");
+        Check(merged.Buffer.Zip(merged.Buffer.Skip(1)).All(p => p.First.Timestamp <= p.Second.Timestamp), "…in time order");
+        Check(merged.Buffer.Select(l => l.Number).SequenceEqual(Enumerable.Range(1, 1000).Select(n => (long)n)), "…numbered from one");
+
+        // ---- a quiet file --------------------------------------------------------------
+        var quiet = tmp.PathOf("logs/quiet.log");
+        Log.Append(quiet, "one");
+        var got = new List<string>();
+        using var tailer = new LogTailer(quiet, 0) { QuietAfterMs = 300, QuietIntervalMs = 500 };
+        tailer.Batch += b => { lock (got) got.AddRange(b.Lines); };
+        tailer.Start(40);
+        Check(shell.Wait(() => { lock (got) return got.Count == 1; }), "a file is read when it is opened");
+        Thread.Sleep(900);   // long enough to count as quiet
+        Log.Append(quiet, "two");
+        var sw = Stopwatch.StartNew();
+        Check(shell.Wait(() => { lock (got) return got.Count == 2; }, 3000), "a file that had gone quiet is still picked up when it speaks", $"{sw.ElapsedMilliseconds} ms");
+        Log.Append(quiet, "three");
+        sw.Restart();
+        Check(shell.Wait(() => { lock (got) return got.Count == 3; }, 3000) && sw.ElapsedMilliseconds < 400,
+            "…and is back at the normal rate straight away", $"{sw.ElapsedMilliseconds} ms");
+
+        // ---- more than one batch's worth ---------------------------------------------
+        var bulk = tmp.PathOf("logs/bulk.log");
+        int many = LogTailer.MaxBatchLines * 2 + 500;
+        Log.Append(bulk, Enumerable.Range(0, many).Select(i => $"row {i}"));
+        int count = 0, biggest = 0; string? lastRow = null;
+        using var big = new LogTailer(bulk, 0);
+        big.Batch += b => { lock (got) { count += b.Lines.Count; biggest = Math.Max(biggest, b.Lines.Count); if (b.Lines.Count > 0) lastRow = b.Lines[^1]; } };
+        big.Start(40);
+        Check(shell.Wait(() => { lock (got) return count == many; }), "a file bigger than one batch arrives complete", $"{count} of {many}");
+        Check(biggest < many && lastRow == $"row {many - 1}", "…in more than one piece, in order", $"largest batch {biggest}");
     }
 
     private static void RotationAndMissingFiles()

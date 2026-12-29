@@ -789,6 +789,12 @@ character split across a chunk boundary doesn't turn into garbage, and a trailin
 partial line is held back until its newline arrives so you never see a half-written
 line flicker and change.
 
+With many files open, most of them are quiet most of the time, so the tailer backs
+off: a file with nothing new for ten seconds is checked at half the merge window
+(every 500 ms by default) and returns to the normal rate as soon as it changes; a
+wildcard's folder is listed once a second, not on every poll. If LogLens still
+weighs on a slow share, raise **Poll interval** in Settings.
+
 **Rendering.** `Controls\LogPane.xaml` uses a virtualizing `ListBox` in pixel
 scroll mode with container recycling, so only the visible rows exist as visuals.
 Per-line colour lives on the `LogLine` and is applied through the item container,

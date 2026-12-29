@@ -186,7 +186,7 @@ Sections it covers — add to the matching one rather than starting a new patter
 | Multi-line events | continuation lines cannot declare severity |
 | Pipe-format detection | `RuleSet.LooksPipeLevelled` sampling |
 | Timestamp detection | format picking, time-only midnight rollover |
-| Merged timeline ordering | a real `MergedTab`: watermark release, tie-breaks, late-arrival re-sort, reseed on rewind |
+| Merged timeline ordering | a real `MergedTab`: watermark release, tie-breaks, late-arrival re-sort, reseed on rewind, reseed bounded by the line cap |
 | Alert decisions / sounds | `AlertPolicy.Decide` outcomes, throttling, shared wording, Mac sound fields, `SoundLibrary` resolution |
 | Find in tab | `LineFinder`: plain/regex/case, stepping from the selection, wrap, re-scan on growth |
 | Severity chip filter | carry semantics for unclassified lines |
@@ -194,7 +194,7 @@ Sections it covers — add to the matching one rather than starting a new patter
 | Legacy default-rule upgrade | untouched old defaults upgrade; edited lists never do |
 | Continuation semantics | the settled-verdict gate |
 | Self-update | version/checksum parsing, local-server download + verify (mismatch and missing checksum refused), the rename swap, leftover cleanup, predecessor wait |
-| Tailer | CRLF and UTF-8 across the 64 KB read boundary, partial-line hold-back, the per-line length cap (and a file with no newline at all), truncate-and-rewrite, wildcard roll-over, rename-rotation |
+| Tailer | CRLF and UTF-8 across the 64 KB read boundary, partial-line hold-back, the per-line length cap (and a file with no newline at all), a quiet file waking up, a read larger than one batch, truncate-and-rewrite, wildcard roll-over, rename-rotation |
 | Archives | `ArchiveLocator` discovery and each naming shape pinned, streamed search and line numbers across CRLF / bare CR, the line window, a real `ArchiveTab` in a real `ViewVm` (stays out of badge, alerts, issues, merge, sources), `ArchiveBrowserVm`, the `ArchivePath` round-trip |
 | Triage | each rule's verdict pinned, the reply parser, the assistant's argument list free of shell characters |
 | Issue signatures / database / migration | each mask pinned, grouping stability, upsert, per-application filter, v1→v2 schema move |
@@ -319,6 +319,15 @@ a manual dispatch from a branch called `version-bump` would otherwise stamp
   append to `_partial` directly, and reset `_dropped` wherever `_partial` is cleared.
   `ArchiveReader.ReadLines` clips with the same constant. The cap sits above 65,536
   because lines that long are ordinary (and the read-boundary checks use one).
+- **The tailer is cheap when idle, and each piece of that has a limit.** A quiet
+  file (`QuietAfterMs`, 10 s) is polled at `QuietIntervalMs`, which `LogTab` sets to
+  half the merge window — any slower and a file that wakes up misses the merged
+  timeline's watermark and forces a `ResortAll()`. A wildcard is re-listed at most
+  every `WildcardRelistMs` (1 s; RuleCheck's roll-over check allows 3). Read buffers
+  come from `ArrayPool` — both are large-object-heap sized. A read stops at
+  `MaxBatchLines` and continues next tick. **Do not "optimise" by checking the
+  file's size or timestamp before opening it:** for a file its logger keeps open,
+  Windows reports a stale size until the handle closes, and the tail stops.
 
 ### Merged timeline
 
@@ -328,6 +337,11 @@ a manual dispatch from a branch called `version-bump` would otherwise stamp
   detected and repaired with a full `ResortAll()`, and the status bar says so.
   Do not replace this with sort-on-every-batch — that is O(n log n) several times a
   second at 200k lines.
+- **`Reseed()` takes only what the tab will keep** (`NewestAcrossSources`, a
+  backwards walk over the sources' ends, stopped at the cap). Gathering every line
+  of every source first — twenty tabs × 200k — took gigabytes for a moment on the
+  UI thread, and switching the merged timeline on for a prod view took a user's
+  Windows session down. Do not go back to gather-all-then-trim.
 - Sort key is always `(Timestamp, SourceIndex, Number)`. The last two make ties
   deterministic; millisecond timestamps tie constantly.
 - `Held` stores the owning **tab**, not a pre-stamped line: source name/colour/index
