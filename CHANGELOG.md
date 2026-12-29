@@ -6,6 +6,17 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
 
 ## Unreleased
 
+## 1.5.7 — 2026-12-29
+
+### Fixed
+- **A single line could take all the memory on the machine.** A file that never
+  writes a line break (a binary file, a single-line JSON dump that keeps growing)
+  was held in memory whole, for as long as it grew, waiting for its newline; and a
+  line of many megabytes was kept and drawn whole. LogLens now keeps the first
+  100,000 characters of any one line and ends it with a note saying how many more
+  there were. Lines in archives are cut the same way, so a search term that only
+  occurs past that point in a line is not found.
+
 ## 1.5.6 — 2026-12-24
 
 ### Added

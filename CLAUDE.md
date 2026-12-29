@@ -22,7 +22,7 @@ that one issue. LogLens's own code still makes no call and holds no token.) Wind
 an early port. `README.md` is the user-facing manual and explains *why* most
 features are shaped the way they are — it is worth reading in full before design work.
 
-Current version: **1.5.6** (see "Releasing" for the three places that number lives).
+Current version: **1.5.7** (see "Releasing" for the three places that number lives).
 
 ---
 
@@ -194,7 +194,7 @@ Sections it covers — add to the matching one rather than starting a new patter
 | Legacy default-rule upgrade | untouched old defaults upgrade; edited lists never do |
 | Continuation semantics | the settled-verdict gate |
 | Self-update | version/checksum parsing, local-server download + verify (mismatch and missing checksum refused), the rename swap, leftover cleanup, predecessor wait |
-| Tailer | CRLF and UTF-8 across the 64 KB read boundary, partial-line hold-back, truncate-and-rewrite, wildcard roll-over, rename-rotation |
+| Tailer | CRLF and UTF-8 across the 64 KB read boundary, partial-line hold-back, the per-line length cap (and a file with no newline at all), truncate-and-rewrite, wildcard roll-over, rename-rotation |
 | Archives | `ArchiveLocator` discovery and each naming shape pinned, streamed search and line numbers across CRLF / bare CR, the line window, a real `ArchiveTab` in a real `ViewVm` (stays out of badge, alerts, issues, merge, sources), `ArchiveBrowserVm`, the `ArchivePath` round-trip |
 | Triage | each rule's verdict pinned, the reply parser, the assistant's argument list free of shell characters |
 | Issue signatures / database / migration | each mask pinned, grouping stability, upsert, per-application filter, v1→v2 schema move |
@@ -212,14 +212,14 @@ history — nearly every "Fix what the review confirmed" commit adds one.
 ## Releasing
 
 1. Bump the version in **all three** project files — they are currently kept in
-   lockstep at `1.5.6`:
+   lockstep at `1.5.7`:
    - `LogLens/LogLens.csproj` (`<Version>` *and* `<InformationalVersion>`) — this is
      the one `UpdateService.CurrentVersion` reads from the entry assembly and the
      About box shows.
    - `LogLens.Core/LogLens.Core.csproj` (`<Version>`)
    - `LogLens.Avalonia/LogLens.Avalonia.csproj` (`<Version>`, `<InformationalVersion>`)
 2. Move `CHANGELOG.md`'s **Unreleased** section under the new version and date.
-3. `git tag -a v1.5.7 -m "what changed" && git push origin v1.5.7`
+3. `git tag -a v1.5.8 -m "what changed" && git push origin v1.5.8`
 4. The package manifests follow automatically. For a stable tag, the `packages` job
    reads the hash from the release's `SHA256SUMS.txt` (never a local build), updates
    `bucket/loglens.json`, writes `packaging/winget/manifests/…/<version>/` with
@@ -228,11 +228,13 @@ history — nearly every "Fix what the review confirmed" commit adds one.
    the `WINGET_TOKEN` secret (a classic token with `public_repo`); without it the
    job only warns. If the job goes red, the winget submission didn't happen: run
    `wingetcreate submit packaging/winget/manifests/j/JollyKrampus/LogLens/<version>`
-   by hand. `wingetcreate update` starts from what winget-pkgs already has, so it
-   can't run until a first submission is merged there — still not done as of
-   1.5.6. Until then the job goes red at the winget step, its PR carries the
-   Scoop update only, and the manifests under `packaging/winget` stay at the
-   version last written by hand.
+   by hand. `wingetcreate update` starts from what winget-pkgs already has; the
+   first submission (1.5.4) merged there on 2026-12-28, so it has something to
+   start from. `wingetcreate submit` pushes through the `JollyKrampus/winget-pkgs`
+   fork and fails with "could not be synced with the upstream" when that fork is
+   behind — press **Sync fork** on it and re-run the job. If the winget step fails,
+   the job's PR carries the Scoop update only and `packaging/winget` is left as
+   it was.
 
 CI does the rest: three jobs — `build-windows` (always builds + runs checks; publishes
 the exe and `SHA256SUMS.txt` only on a tag or manual run), `build-macos` (tag/manual
@@ -309,6 +311,14 @@ a manual dispatch from a branch called `version-bump` would otherwise stamp
   until its newline arrives. A `\r\n` straddling the 64 KB buffer boundary is handled
   by `_pendingCr`. On truncation it must clear `_primed` along with the decoder — not
   doing so null-dereferenced on the next read.
+- **One line has a ceiling: `LogTailer.MaxLineChars` (100,000).** The held-back
+  partial line goes through `Hold`, which counts what is past the cap instead of
+  keeping it, and the emitted line ends with `TruncationNote`. Before this a file
+  with no newline grew that buffer for as long as the file grew, and a line of
+  megabytes went whole to the list — either could exhaust a machine's memory. Do not
+  append to `_partial` directly, and reset `_dropped` wherever `_partial` is cleared.
+  `ArchiveReader.ReadLines` clips with the same constant. The cap sits above 65,536
+  because lines that long are ordinary (and the read-boundary checks use one).
 
 ### Merged timeline
 

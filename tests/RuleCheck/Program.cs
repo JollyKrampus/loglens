@@ -2536,6 +2536,7 @@ internal static class Program
         CheckTruncateAndRewrite(dir);
         CheckMultiByteAcrossReadBoundary(dir);
         CheckPartialLineHeldBack(dir);
+        CheckLineLengthCap(dir);
         CheckWildcardRoll(dir);
         CheckRenameRotation(dir);
 
@@ -2563,6 +2564,61 @@ internal static class Program
         Report(ok, "a UTF-8 character split across the 64 KB read boundary decodes intact",
             $"got {lines.Count} lines, first ends '{(lines.Count > 0 ? lines[0][^Math.Min(3, lines[0].Length)..] : "")}', "
             + $"error={error ?? "none"}");
+    }
+
+    /// <summary>
+    /// One line's share of memory has a ceiling. Before it did, a file that never
+    /// wrote a newline grew the held-back fragment for as long as the file grew, and
+    /// a line of many megabytes went whole to the list. The line just under the cap
+    /// must be untouched; the one over it is cut, says how much is missing, and does
+    /// not take the next line with it.
+    /// </summary>
+    private static void CheckLineLengthCap(string dir)
+    {
+        int cap = LogTailer.MaxLineChars;
+        var path = Path.Combine(dir, "long-lines.log");
+        File.WriteAllText(path,
+            new string('a', cap) + "\n" + new string('b', cap + 250_000) + "\r\n" + "after\n",
+            new UTF8Encoding(false));
+
+        var lines = Collect(path, TimeSpan.FromSeconds(3), expected: 3, out var error);
+        string note = LogTailer.TruncationNote(250_000);
+
+        Report(lines.Count == 3 && lines[0].Length == cap && !lines[0].Contains('['),
+            "a line exactly at the cap arrives whole", $"got {lines.Count} lines, first is {(lines.Count > 0 ? lines[0].Length : 0)} long, error={error ?? "none"}");
+        Report(lines.Count == 3 && lines[1].Length == cap + note.Length && lines[1].EndsWith(note) && lines[1].StartsWith("bbb"),
+            "a longer line is cut at the cap and says how much is missing", lines.Count > 1 ? lines[1][^Math.Min(70, lines[1].Length)..] : "");
+        Report(lines.Count == 3 && lines[2] == "after", "the line after a cut one is not affected", lines.Count > 2 ? lines[2] : "");
+
+        // No newline at all: nothing is emitted, and the tailer goes on reading the
+        // file as it grows without the fragment growing with it. The newline, when it
+        // comes, releases one capped line.
+        var endless = Path.Combine(dir, "no-newline.log");
+        File.WriteAllText(endless, new string('x', 400_000), new UTF8Encoding(false));
+        var got = new List<string>();
+        var tailer = new LogTailer(endless, 0);
+        tailer.Batch += b => { lock (got) got.AddRange(b.Lines); };
+        tailer.Start(40);
+        try
+        {
+            Thread.Sleep(300);
+            File.AppendAllText(endless, new string('y', 400_000));
+            Thread.Sleep(300);
+            int before; lock (got) before = got.Count;
+            File.AppendAllText(endless, "\nnext\n");
+            WaitFor(() => { lock (got) return got.Count >= 2; }, TimeSpan.FromSeconds(3));
+            lock (got)
+            {
+                string end = LogTailer.TruncationNote(800_000 - cap);
+                Report(before == 0, "a line with no end yet is still held back", $"{before} line(s) emitted early");
+                Report(got.Count == 2 && got[0].Length == cap + end.Length && got[0].EndsWith(end) && got[1] == "next",
+                    "…and when its newline comes it is one line, no longer than the cap", got.Count > 0 ? $"{got.Count} lines, first {got[0].Length:N0} long" : "nothing arrived");
+            }
+        }
+        finally { tailer.Dispose(); }
+
+        Report(LogTailer.Clip("short") == "short" && LogTailer.Clip(new string('z', cap + 5)).EndsWith(LogTailer.TruncationNote(5)),
+            "an archive line is clipped by the same rule", "");
     }
 
     /// <summary>
