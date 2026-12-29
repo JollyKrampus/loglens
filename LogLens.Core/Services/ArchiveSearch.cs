@@ -50,7 +50,11 @@ public static class ArchiveReader
         using var reader = new StreamReader(fs, new UTF8Encoding(false),
             detectEncodingFromByteOrderMarks: true, bufferSize: 1 << 16);
 
-        while (reader.ReadLine() is { } line) yield return line;
+        // Clipped like a live line (LogTailer.MaxLineChars): an archive tab keeps what
+        // it is given and hands it to the same list to draw. The line is still read
+        // whole first, so this bounds what is kept, not the read itself; a search
+        // term that only occurs past the cut is not found.
+        while (reader.ReadLine() is { } line) yield return LogTailer.Clip(line);
     }
 
     /// <summary>

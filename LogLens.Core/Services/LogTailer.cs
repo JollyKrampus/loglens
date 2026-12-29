@@ -18,6 +18,11 @@ public sealed record TailBatch(IReadOnlyList<string> Lines, bool Rewound, string
 ///    doesn't turn into garbage.
 ///  - Holds back a trailing partial line until its newline arrives, so you never see
 ///    a half-written line flicker and then change.
+///  - Keeps at most <see cref="MaxLineChars"/> of any one line. The held-back partial
+///    line used to grow for as long as no newline came, so a file that never writes
+///    one (a binary file, a single-line JSON dump that keeps growing) took memory
+///    without limit; and a line of many megabytes was handed whole to the list to
+///    measure and draw. Both could take a machine down.
 /// </summary>
 public sealed class LogTailer : IDisposable
 {
@@ -33,6 +38,7 @@ public sealed class LogTailer : IDisposable
     private Decoder? _decoder;
     private Encoding _encoding = new UTF8Encoding(false);
     private readonly StringBuilder _partial = new();
+    private long _dropped;   // characters of the current line past MaxLineChars
     private bool _pendingCr;
     private bool _primed;
     private string? _lastError;
@@ -43,6 +49,24 @@ public sealed class LogTailer : IDisposable
     public string PathSpec => _pathSpec;
     public string? ResolvedPath => _resolvedPath;
     public string? LastError => _lastError;
+
+    /// <summary>
+    /// The most characters kept of one line; the rest is counted and dropped, and the
+    /// line says so at its end (<see cref="TruncationNote"/>). Generous on purpose - a
+    /// minified-JSON line of tens of thousands of characters is ordinary and must
+    /// arrive whole - but it is a ceiling, where before there was none.
+    /// </summary>
+    public const int MaxLineChars = 100_000;
+
+    /// <summary>What a cut line ends with, so nobody mistakes it for the whole line.</summary>
+    public static string TruncationNote(long dropped)
+        => $" … [LogLens cut this line: {dropped:N0} more characters not shown]";
+
+    /// <summary>The same cap for a line that was read whole by something else (archives).</summary>
+    public static string Clip(string line)
+        => line.Length <= MaxLineChars
+            ? line
+            : string.Concat(line.AsSpan(0, MaxLineChars), TruncationNote(line.Length - MaxLineChars));
 
     public LogTailer(string pathSpec, int initialTailBytes)
     {
@@ -67,6 +91,7 @@ public sealed class LogTailer : IDisposable
             _position = 0;
             _decoder = null;
             _partial.Clear();
+            _dropped = 0;
             _pendingCr = false;
             _resolvedPath = null;
         }
@@ -98,6 +123,7 @@ public sealed class LogTailer : IDisposable
                 _position = 0;
                 _decoder = null;
                 _partial.Clear();
+                _dropped = 0;
                 _pendingCr = false;
                 _primed = false;
                 rewound = true;
@@ -119,6 +145,7 @@ public sealed class LogTailer : IDisposable
                 _position = 0;
                 _decoder = null;
                 _partial.Clear();
+                _dropped = 0;
                 _pendingCr = false;
                 _primed = false;
                 rewound = true;
@@ -210,9 +237,11 @@ public sealed class LogTailer : IDisposable
             char c = span[i];
             if (c != '\n' && c != '\r') continue;
 
-            _partial.Append(span[start..i]);
+            Hold(span[start..i]);
+            if (_dropped > 0) _partial.Append(TruncationNote(_dropped));
             into.Add(_partial.ToString());
             _partial.Clear();
+            _dropped = 0;
 
             // Treat \r\n as one break, remembering a \r that ends the chunk.
             if (c == '\r')
@@ -230,7 +259,20 @@ public sealed class LogTailer : IDisposable
             start = i + 1;
         }
 
-        if (start < span.Length) _partial.Append(span[start..]);
+        if (start < span.Length) Hold(span[start..]);
+    }
+
+    /// <summary>
+    /// Adds to the line being assembled, up to <see cref="MaxLineChars"/>. Past that
+    /// the characters are only counted - this is what keeps a line with no end from
+    /// growing in memory for as long as the file does.
+    /// </summary>
+    private void Hold(ReadOnlySpan<char> chars)
+    {
+        int room = MaxLineChars - _partial.Length;
+        if (room >= chars.Length) { _partial.Append(chars); return; }
+        if (room > 0) _partial.Append(chars[..room]);
+        _dropped += chars.Length - Math.Max(room, 0);
     }
 
     private static async Task<Encoding> DetectEncodingAsync(FileStream fs)

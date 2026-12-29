@@ -763,7 +763,12 @@ skipped so an apparently empty list explains itself; if you need them, turn off
 - **Load at most N KB when opening** — 2 MB by default, so opening a 4 GB log is
   instant. Set to 0 to load the whole file.
 - **Keep at most N lines per tab** — 200,000 by default. Oldest lines drop off the
-  top, which is what keeps memory flat on a log that runs for days.
+  top, which is what keeps memory flat on a log that runs for days. That is per
+  file, and every view keeps tailing while you look at another, so many busy files
+  add up — lower it if LogLens is using more memory than you like. Separately, no
+  single line is kept past 100,000 characters: the rest is dropped and the line
+  ends with a note saying how much, so a file with no line breaks, or a
+  multi-megabyte line, cannot grow without limit.
 - **Triage assistant** — who the ✨ button in the Issues window asks: Automatic
   (Copilot CLI if installed, else Claude CLI), one of the two, or None for LogLens's
   own rules only. **Assistant path** is for a CLI that is not on `PATH`.

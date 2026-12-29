@@ -194,7 +194,7 @@ Sections it covers — add to the matching one rather than starting a new patter
 | Legacy default-rule upgrade | untouched old defaults upgrade; edited lists never do |
 | Continuation semantics | the settled-verdict gate |
 | Self-update | version/checksum parsing, local-server download + verify (mismatch and missing checksum refused), the rename swap, leftover cleanup, predecessor wait |
-| Tailer | CRLF and UTF-8 across the 64 KB read boundary, partial-line hold-back, truncate-and-rewrite, wildcard roll-over, rename-rotation |
+| Tailer | CRLF and UTF-8 across the 64 KB read boundary, partial-line hold-back, the per-line length cap (and a file with no newline at all), truncate-and-rewrite, wildcard roll-over, rename-rotation |
 | Archives | `ArchiveLocator` discovery and each naming shape pinned, streamed search and line numbers across CRLF / bare CR, the line window, a real `ArchiveTab` in a real `ViewVm` (stays out of badge, alerts, issues, merge, sources), `ArchiveBrowserVm`, the `ArchivePath` round-trip |
 | Triage | each rule's verdict pinned, the reply parser, the assistant's argument list free of shell characters |
 | Issue signatures / database / migration | each mask pinned, grouping stability, upsert, per-application filter, v1→v2 schema move |
@@ -309,6 +309,14 @@ a manual dispatch from a branch called `version-bump` would otherwise stamp
   until its newline arrives. A `\r\n` straddling the 64 KB buffer boundary is handled
   by `_pendingCr`. On truncation it must clear `_primed` along with the decoder — not
   doing so null-dereferenced on the next read.
+- **One line has a ceiling: `LogTailer.MaxLineChars` (100,000).** The held-back
+  partial line goes through `Hold`, which counts what is past the cap instead of
+  keeping it, and the emitted line ends with `TruncationNote`. Before this a file
+  with no newline grew that buffer for as long as the file grew, and a line of
+  megabytes went whole to the list — either could exhaust a machine's memory. Do not
+  append to `_partial` directly, and reset `_dropped` wherever `_partial` is cleared.
+  `ArchiveReader.ReadLines` clips with the same constant. The cap sits above 65,536
+  because lines that long are ordinary (and the read-boundary checks use one).
 
 ### Merged timeline
 

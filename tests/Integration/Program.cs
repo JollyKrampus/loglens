@@ -31,6 +31,7 @@ internal static partial class Program
         Scenario("Filtering, severity chips and find", FilteringAndFind);
         Scenario("Pause, clear, reload and the line cap", PauseClearReloadAndCap);
         Scenario("Missing files, truncation, rotation and rolling names", RotationAndMissingFiles);
+        Scenario("Lines too long to keep whole", OversizedLines);
         Scenario("The merged timeline", MergedTimeline);
         Scenario("Highlight rules and presets", RulesAndPresets);
         Scenario("Alerts", Alerts);
@@ -365,6 +366,46 @@ internal static partial class Program
     }
 
     // =====================================================================================
+
+    /// <summary>
+    /// What took a work PC down: a file with no line breaks, and lines of megabytes.
+    /// A tab must keep a bounded piece of each and carry on tailing.
+    /// </summary>
+    private static void OversizedLines()
+    {
+        using var tmp = new TempDir();
+        using var shell = new Shell(tmp.Root);
+        var dev = shell.View("Dev");
+        int cap = LogTailer.MaxLineChars;
+
+        var path = tmp.PathOf("logs/dump.log");
+        // Opened first, then written to: a tab opens at the file's last two megabytes,
+        // which would land inside the long line and drop it as a fragment.
+        Log.Append(path, Log.At(0, "INFO", "before"));
+        var tab = dev.AddSource(new LogSource { Path = path });
+        Check(shell.Wait(() => tab.TotalLines == 1), "the log opens");
+        Log.Append(path, Log.At(1, "ERROR", "payload " + new string('j', 3_000_000)), Log.At(2, "WARN", "after"));
+
+        Check(shell.Wait(() => tab.TotalLines == 3), "a three-megabyte line does not stop the lines around it", $"{tab.TotalLines}");
+        var big = tab.TotalLines == 3 ? tab.Buffer[1].Text : "";
+        Check(big.Length > cap && big.Length < cap + 200, "the tab keeps no more of it than the cap", $"{big.Length:N0} characters");
+        Check(big.Contains("LogLens cut this line"), "…and the line says it was cut", big.Length > 80 ? big[^80..] : big);
+        Eq(tab.ErrorCount, 1, "it is still classified from its start");
+        Eq(tab.WarnCount, 1, "…and so is the line after it");
+
+        // A file that never writes a newline, growing while it is tailed.
+        var endless = tmp.PathOf("logs/endless.bin");
+        File.WriteAllText(endless, new string('x', 500_000));
+        var raw = dev.AddSource(new LogSource { Path = endless });
+        Check(shell.Wait(() => raw.IsPrimed), "a file with no line breaks opens");
+        for (int i = 0; i < 4; i++) { File.AppendAllText(endless, new string('y', 500_000)); Thread.Sleep(120); }
+        Eq(raw.TotalLines, 0, "nothing is shown while its one line has no end");
+        File.AppendAllText(endless, "\n" + Log.At(5, "INFO", "a real line") + "\n");
+        Check(shell.Wait(() => raw.TotalLines == 2), "when the newline comes, tailing carries on", $"{raw.TotalLines}");
+        Check(raw.TotalLines == 2 && raw.Buffer[0].Text.Length < cap + 200 && raw.Buffer[1].Text.EndsWith("a real line"),
+            "the 2.5 million characters before it were kept as one capped line",
+            raw.TotalLines > 0 ? $"{raw.Buffer[0].Text.Length:N0} characters" : "");
+    }
 
     private static void RotationAndMissingFiles()
     {
