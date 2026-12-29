@@ -6,6 +6,8 @@ meant. Versions follow the tags (`v1.5.3` → `1.5.3`).
 
 ## Unreleased
 
+## 1.5.7 — 2026-12-29
+
 ### Fixed
 - **A single line could take all the memory on the machine.** A file that never
   writes a line break (a binary file, a single-line JSON dump that keeps growing)
