@@ -1,5 +1,5 @@
 {
-    "version": "1.5.6",
+    "version": "1.5.7",
     "description": "Portable real-time log viewer: saved views, live filtering, a merged cross-file timeline and a local database of distinct errors.",
     "homepage": "https://github.com/JollyKrampus/loglens",
     "license": "MIT",
@@ -9,8 +9,8 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://github.com/JollyKrampus/loglens/releases/download/v1.5.6/LogLens.exe",
-            "hash": "0b7f9aee48763ae3728c62aee3574f0a68d7e7a0a04eaf2c0d71a9120a490c46"
+            "url": "https://github.com/JollyKrampus/loglens/releases/download/v1.5.7/LogLens.exe",
+            "hash": "1878fa918f34388256b3006c851eb7a9794fa0583a2fcff1f2777492a597ee48"
         }
     },
     "post_install": "New-Item -ItemType File -Force -Path \"$dir\\loglens.not-portable\" | Out-Null",
